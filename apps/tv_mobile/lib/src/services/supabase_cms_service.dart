@@ -326,8 +326,14 @@ class SupabaseCmsService {
 
   /// Écoute en temps réel les changements CMS pour rafraîchir l'interface sans rechargement
   RealtimeChannel subscribeToCmsChanges(VoidCallback onDataChanged) {
-    final channel = _client.channel('public:cms_changes');
+    final channel = _client.channel('public:cms_changes_${DateTime.now().microsecondsSinceEpoch}');
     channel
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'sermons',
+          callback: (payload) => onDataChanged(),
+        )
         .onPostgresChanges(
           event: PostgresChangeEvent.all,
           schema: 'public',

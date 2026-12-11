@@ -65,6 +65,8 @@ namespace EeccStudio.Core.Cms
                 var url = $"{_config.SupabaseUrl.TrimEnd('/')}/rest/v1/sermons?select=id,title,speaker,date,theme,scripture_refs,audio_url:podcast_url,cover_image_url,is_published,created_at,duration_seconds:podcast_duration_seconds&podcast_url=not.is.null&order=date.desc";
                 return await GetRestListAsync<PodcastItem>(url, token).ConfigureAwait(false);
             }
+            catch (HttpRequestException) { throw; }
+            catch (TaskCanceledException) { throw; }
             catch { return _localPodcasts.Values.OrderByDescending(p => p.Date).ToList(); }
         }
 
@@ -111,11 +113,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("sermons", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("sermons", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localPodcasts.ContainsKey(id);
         }
         #endregion
 
@@ -162,11 +166,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("audio_summaries", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("audio_summaries", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localAudioSummaries.ContainsKey(id);
         }
         #endregion
 
@@ -213,11 +219,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("short_videos", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("short_videos", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localShortVideos.ContainsKey(id);
         }
         #endregion
 
@@ -262,11 +270,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("sermons", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("sermons", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localSermonTexts.ContainsKey(id);
         }
         #endregion
 
@@ -313,11 +323,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("event_banners", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("event_banners", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localBanners.ContainsKey(id);
         }
         #endregion
 
@@ -373,11 +385,13 @@ namespace EeccStudio.Core.Cms
             {
                 item.IsPublished = isPublished;
                 item.UpdatedAt = DateTime.UtcNow;
-                if (!IsMockMode)
-                    await PatchRestAsync("photo_albums", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
+            }
+            if (!IsMockMode)
+            {
+                await PatchRestAsync("photo_albums", id, new { is_published = isPublished, updated_at = DateTime.UtcNow }, token).ConfigureAwait(false);
                 return true;
             }
-            return false;
+            return _localAlbums.ContainsKey(id);
         }
 
         public async Task<AlbumPhotoItem> AddPhotoToAlbumAsync(AlbumPhotoItem photo, CancellationToken token = default)

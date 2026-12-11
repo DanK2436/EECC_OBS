@@ -46,11 +46,17 @@ namespace EeccStudio
                         // Le presse-papiers peut échouer si occupé par un autre processus
                     }
 
+                    var userMsg = NetworkErrorHelper.IsConnectivityFailure(args.Exception)
+                        ? NetworkErrorHelper.OfflineMessage
+                        : NetworkErrorHelper.FormatMessage(args.Exception, "EECC Studio");
+
                     MessageBox.Show(
-                        args.Exception.ToString(),
-                        "EECC Studio — Erreur (détails copiés dans le presse-papiers)",
+                        userMsg,
+                        "EECC Studio",
                         MessageBoxButton.OK,
-                        MessageBoxImage.Error);
+                        NetworkErrorHelper.IsConnectivityFailure(args.Exception)
+                            ? MessageBoxImage.Warning
+                            : MessageBoxImage.Error);
                 }
                 args.Handled = true;
             };

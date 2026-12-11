@@ -31,28 +31,40 @@ public static class EeccCloud
 /// </summary>
 public static class EeccTvCatalog
 {
-    public static async Task<string> PublishLiveAsync(string playbackUrl, string title, string speaker = "", CancellationToken cancellationToken = default)
+    public static async Task<string> PublishLiveAsync(
+        string playbackUrl,
+        string title,
+        string speaker = "",
+        CancellationToken cancellationToken = default,
+        int localPort = 8089)
     {
         var playback = playbackUrl;
         var note = "";
-        if (playback.Contains("/live/", StringComparison.OrdinalIgnoreCase))
+        var shouldStartRelay =
+            playback.Contains("/live/", StringComparison.OrdinalIgnoreCase) ||
+            string.Equals(playback, PublicProgramRelay.PlaybackUrl, StringComparison.OrdinalIgnoreCase);
+
+        if (shouldStartRelay)
         {
+            var localIngest = $"http://127.0.0.1:{(localPort > 0 ? localPort : 8089)}/live/stream";
             try
             {
-                var ready = await PublicProgramRelay.Shared.StartAsync(playback, cancellationToken);
+                var ready = await PublicProgramRelay.Shared.StartAsync(localIngest, cancellationToken);
                 if (ready)
                 {
                     playback = PublicProgramRelay.PlaybackUrl;
-                    note = " Les téléphones hors du Wi-Fi lisent le flux public.";
+                    note = " Flux publié via le relais Cloud Supabase.";
                 }
                 else
                 {
+                    playback = PublicProgramRelay.PlaybackUrl;
                     note = " " + PublicProgramRelay.Shared.Detail;
                 }
             }
             catch (Exception ex)
             {
-                note = " Le flux public n'a pas démarré (" + ex.GetType().Name + ").";
+                playback = PublicProgramRelay.PlaybackUrl;
+                note = " Relais Cloud en attente (" + ex.GetType().Name + ").";
             }
         }
 
@@ -116,6 +128,10 @@ public static class EeccTvCatalog
             return "Supabase a refusé la publication (" + (int)response.StatusCode + "). "
                 + Trim(body)
                 + " Appliquez la migration studio_live si la fonction publish_studio_live n'existe pas encore.";
+        }
+        catch (Exception ex) when (ex is HttpRequestException or System.Net.Sockets.SocketException or TaskCanceledException or TimeoutException)
+        {
+            return "Veuillez Vérifier votre Connexion Internet";
         }
         catch (Exception ex)
         {

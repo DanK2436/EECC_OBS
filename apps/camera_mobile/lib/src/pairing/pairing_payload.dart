@@ -9,6 +9,10 @@ class PairingPayload {
   final DateTime expiresAt;
   final String transport;
   final String path;
+  final String? routerGateway;
+  final String? sessionCode;
+  final String? supabaseUrl;
+  final String? supabaseAnonKey;
 
   const PairingPayload({
     required this.version,
@@ -19,11 +23,20 @@ class PairingPayload {
     required this.expiresAt,
     required this.transport,
     required this.path,
+    this.routerGateway,
+    this.sessionCode,
+    this.supabaseUrl,
+    this.supabaseAnonKey,
   });
 
   static const rejectedTokens = {
     'EECC-LIVE-4982',
     'demo_token_123',
+  };
+
+  static const acceptedTransports = {
+    'ws-jpeg',
+    'router-supabase-ws',
   };
 
   static PairingPayload parse(String raw, {DateTime? now}) {
@@ -47,7 +60,8 @@ class PairingPayload {
     if (version != 1) {
       throw const FormatException('Version de QR non prise en charge.');
     }
-    if (data['transport'] != 'ws-jpeg') {
+    final transport = data['transport'];
+    if (transport is! String || !acceptedTransports.contains(transport)) {
       throw const FormatException('Ce QR n\'utilise pas le transport JPEG du Studio.');
     }
 
@@ -95,14 +109,17 @@ class PairingPayload {
       port: port,
       token: token,
       expiresAt: expiresAt,
-      transport: 'ws-jpeg',
+      transport: transport,
       path: path,
+      routerGateway: data['router_gateway'] as String?,
+      sessionCode: data['session_code'] as String?,
+      supabaseUrl: data['supabase_url'] as String?,
+      supabaseAnonKey: data['supabase_anon_key'] as String?,
     );
   }
 
   static bool isAcceptableToken(String token) {
     if (rejectedTokens.contains(token)) return false;
-    // Ancien bouton de démonstration et ancien jeton sess_<heure>, pas un jeton aléatoire.
     if (token.startsWith('demo_token') || RegExp(r'^sess_\d+$').hasMatch(token)) return false;
     return RegExp(r'^[A-Za-z0-9_-]{22,128}$').hasMatch(token);
   }

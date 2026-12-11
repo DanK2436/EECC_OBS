@@ -21,23 +21,37 @@ public partial class GraphicsBoardWindow : Window
         _scene = scene;
         ComboStyle.ItemsSource = Choices(
             ("Classique", GraphicTextStyle.Classic),
-            ("Bandeau", GraphicTextStyle.LowerThird),
-            ("Verset", GraphicTextStyle.Verse),
-            ("Titre", GraphicTextStyle.Title),
-            ("Contour", GraphicTextStyle.Outline),
-            ("Verre", GraphicTextStyle.Glass));
+            ("Bandeau Broadcast", GraphicTextStyle.LowerThird),
+            ("Verset Or", GraphicTextStyle.Verse),
+            ("Titre Cinéma", GraphicTextStyle.Title),
+            ("Contour Pro", GraphicTextStyle.Outline),
+            ("Verre Dépoli (Glass)", GraphicTextStyle.Glass),
+            ("Dégradé Royal", GraphicTextStyle.RoyalGradient),
+            ("Néon Moderne", GraphicTextStyle.NeonModern),
+            ("Cartouche EECC", GraphicTextStyle.EeccCartouche),
+            ("Ruban Info", GraphicTextStyle.InfoRibbon),
+            ("Minimaliste Épuré", GraphicTextStyle.MinimalClean));
         ComboMotion.ItemsSource = Choices(
             ("Fixe", GraphicMotion.Still),
             ("Défilement", GraphicMotion.Scroll),
             ("Fondu", GraphicMotion.Fade),
-            ("Glissement", GraphicMotion.Slide),
-            ("Frappe", GraphicMotion.Type),
-            ("Pulsation", GraphicMotion.Pulse));
+            ("Glissement Gauche", GraphicMotion.Slide),
+            ("Glissement Droite", GraphicMotion.SlideRight),
+            ("Glissement Bas", GraphicMotion.SlideUp),
+            ("Machine à écrire", GraphicMotion.Type),
+            ("Pulsation", GraphicMotion.Pulse),
+            ("Zoom Doux", GraphicMotion.SoftZoom),
+            ("Révélation Rideau", GraphicMotion.CurtainReveal));
         ComboShape.ItemsSource = Choices(
             ("Rectangle", GraphicShape.Rectangle),
             ("Arrondi", GraphicShape.Rounded),
             ("Cercle", GraphicShape.Circle),
-            ("Pilule", GraphicShape.Pill));
+            ("Pilule", GraphicShape.Pill),
+            ("Biseauté", GraphicShape.Chamfer),
+            ("Parallélogramme Broadcast", GraphicShape.Parallelogram),
+            ("Onglet Gauche", GraphicShape.LeftTab),
+            ("Carte Accent", GraphicShape.AccentCard),
+            ("Ruban", GraphicShape.Ribbon));
         ComboStyle.DisplayMemberPath = "Label";
         ComboMotion.DisplayMemberPath = "Label";
         ComboShape.DisplayMemberPath = "Label";
@@ -49,6 +63,7 @@ public partial class GraphicsBoardWindow : Window
         ComboStyle.SelectionChanged += (_, _) => ShowPreview();
         ComboMotion.SelectionChanged += (_, _) => ShowPreview();
         ComboShape.SelectionChanged += (_, _) => ShowPreview();
+        TxtName.TextChanged += (_, _) => ShowPreview();
         TxtPrimary.TextChanged += (_, _) => ShowPreview();
         TxtSecondary.TextChanged += (_, _) => ShowPreview();
     }
@@ -100,10 +115,11 @@ public partial class GraphicsBoardWindow : Window
     {
         Name = "Texte",
         Type = SourceType.Text,
-        TextContent = "Nouveau texte",
-        SecondaryText = "Deuxième ligne",
+        TextContent = "Nouveau titre",
+        SecondaryText = "",
         TextStyle = GraphicTextStyle.LowerThird,
         Motion = GraphicMotion.Slide,
+        Shape = GraphicShape.AccentCard,
     });
 
     private void AddScroll_Click(object sender, RoutedEventArgs e) => Add(new StudioSource

@@ -82,12 +82,25 @@ class StudioConnectionService {
   TallyState get currentTally => _currentTally;
   String get assignedSlot => _assignedSlot;
   int get slotNumber => _slotNumber;
+  String get deviceId => _deviceId;
   int get realFps => _currentRealFps;
   int get realBitrateKbps => _currentRealBitrateKbps;
   String currentResolution = '16K Ultra-HD';
 
   void setResolution(String res) {
     currentResolution = res;
+  }
+
+  /// Envoie les 13 paramètres vidéo/audio en direct vers EECC Studio sans couper la connexion.
+  void sendCameraSettings(Map<String, dynamic> settings) {
+    if (!_isConnected || _wsChannel == null) return;
+    try {
+      _wsChannel?.sink.add(jsonEncode({
+        'type': 'camera_settings',
+        'stream_name': _assignedSlot,
+        'payload': settings,
+      }));
+    } catch (_) {}
   }
 
   Future<void> connect({bool useSession = false}) async {

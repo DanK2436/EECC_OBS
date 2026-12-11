@@ -64,10 +64,11 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
               style: const TextStyle(color: Colors.white),
             ),
             const SizedBox(height: 8),
-            const Text(
-              'La vidéo JPEG part sur le réseau local, sans chiffrement supplémentaire. '
-              'L\'autorisation caméra est demandée pour filmer.',
-              style: TextStyle(color: EeccCamColors.textSecondary, fontSize: 12),
+            Text(
+              config.routerGateway != null
+                  ? 'Liaison via routeur (${config.routerGateway}) synchronisée avec Supabase (${config.sessionCode ?? "session active"}).'
+                  : 'Liaison directe routeur/Wi-Fi synchronisée avec EECC Studio.',
+              style: const TextStyle(color: EeccCamColors.textSecondary, fontSize: 12),
             ),
             const SizedBox(height: 12),
             TextField(

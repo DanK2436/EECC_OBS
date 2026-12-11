@@ -305,35 +305,40 @@ jobs:
           path: apps/camera_mobile/build/app/outputs/flutter-apk/EECC_Camera_Release.apk
 
   # ========================================================
-  # 4. BUILD EECC WEB PORTAL (Next.js)
+  # 4. BUILD EECC WEB PORTAL / SHARE WEB
   # ========================================================
   build-web-portal:
-    name: Build Web Portal
+    name: Build Web Portal & Share Page
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
       - name: Setup Node.js
+        if: hashFiles('apps/web_portal/package.json') != ''
         uses: actions/setup-node@v4
         with:
           node-version: 20
 
-      - name: Install dependencies
-        working-directory: apps/web_portal
-        run: npm install
-
-      - name: Build Next.js Web Portal
+      - name: Build Next.js Web Portal (si présent)
+        if: hashFiles('apps/web_portal/package.json') != ''
         working-directory: apps/web_portal
         env:
           NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || 'https://rwojdiomftillhsamjal.supabase.co' }}
           NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb' }}
-        run: npm run build
+        run: |
+          npm install
+          npm run build
 
-      - name: Package Web Portal build
-        run: tar -czf web-portal-next.tar.gz --exclude=.next/cache -C apps/web_portal .next
+      - name: Package Web Build & Share Page (HTML/CSS/JS)
+        run: |
+          if [ -d apps/web_portal/.next ]; then
+            tar -czf web-portal-next.tar.gz --exclude=.next/cache -C apps/web_portal .next
+          else
+            tar -czf web-portal-next.tar.gz -C apps/share_web .
+          fi
 
-      - name: Upload Web Portal build
+      - name: Upload Web Portal / Share Web build
         uses: actions/upload-artifact@v4
         with:
           name: EECC_Web_Portal
@@ -439,9 +444,10 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Download all artifacts
+      - name: Download log artifacts only
         uses: actions/download-artifact@v4
         with:
+          pattern: '*_log*'
           path: all_logs/
           merge-multiple: true
 
@@ -452,7 +458,7 @@ jobs:
           git checkout -B ci-logs
           git rm -rf . || true
           mkdir -p logs
-          cp -r all_logs/* logs/ || true
+          find all_logs -type f \( -name "*.txt" -o -name "*.log" \) -exec cp {} logs/ \; || true
           git add -f logs/
           git commit -m "ci: publish latest build logs [skip ci]" || exit 0
           git push -f origin ci-logs

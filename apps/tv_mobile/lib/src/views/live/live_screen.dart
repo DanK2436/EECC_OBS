@@ -8,10 +8,12 @@ import '../../constants/colors.dart';
 import 'fullscreen_player.dart';
 import '../../models/event_model.dart';
 import '../../models/replay_model.dart';
+import '../../services/content_engagement_service.dart';
 import '../../services/supabase_service.dart';
+import '../shared/content_engagement_panel.dart';
 
-/// Écran Culte en Direct et Replays
-/// Reçoit exclusivement ses flux et programmations depuis la base cloud Supabase
+/// Écran Culte en Direct et Replays.
+/// S'appuie uniquement sur `studio_live` pour savoir si un direct réel est actif.
 class LiveScreen extends StatefulWidget {
   const LiveScreen({super.key});
 
@@ -22,12 +24,12 @@ class LiveScreen extends StatefulWidget {
 class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateMixin {
   late TabController _tabController;
   final EeccDataService _dataService = EeccDataService();
+  final ContentEngagementService _engagement = ContentEngagementService();
 
   ChurchEvent? _currentEvent;
   List<ReplayItem> _replays = [];
   bool _isLoading = true;
 
-  // Contrôleurs du lecteur vidéo réel HLS / MP4
   VideoPlayerController? _videoPlayerController;
   ChewieController? _chewieController;
   bool _isVideoPlayerInitialized = false;
@@ -39,10 +41,10 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
   @override
   void initState() {
     super.initState();
-    _tabController = TabController(length: 2, vsync: this);
+    _tabController = TabController(length: 3, vsync: this);
     _loadDataAndStream();
     _stopCaption = _dataService.watchLiveCaption(_applyCaption);
-    _liveRefreshTimer = Timer.periodic(const Duration(seconds: 2), (_) {
+    _liveRefreshTimer = Timer.periodic(const Duration(seconds: 3), (_) {
       if (mounted) _pollSupabaseStatus();
     });
   }
@@ -52,26 +54,39 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     _stopCaption?.call();
     _liveRefreshTimer?.cancel();
     _tabController.dispose();
+    _disposeVideoControllers();
+    super.dispose();
+  }
+
+  void _disposeVideoControllers() {
     _chewieController?.dispose();
     _videoPlayerController?.dispose();
-    super.dispose();
+    _chewieController = null;
+    _videoPlayerController = null;
+    _isVideoPlayerInitialized = false;
+    _studioFrameUrl = null;
   }
 
   Future<void> _pollSupabaseStatus() async {
     try {
       final event = await _dataService.getCurrentOrNextEvent();
-      if (mounted) {
-        if (_currentEvent?.status != event.status ||
-            _currentEvent?.liveStreamUrl != event.liveStreamUrl ||
-            _currentEvent?.title != event.title ||
-            _currentEvent?.speaker != event.speaker ||
-            _currentEvent?.theme != event.theme) {
+      if (!mounted) return;
+      final changed = _currentEvent?.status != event.status ||
+          _currentEvent?.liveStreamUrl != event.liveStreamUrl ||
+          _currentEvent?.title != event.title ||
+          _currentEvent?.speaker != event.speaker ||
+          _currentEvent?.theme != event.theme;
+
+      if (changed) {
+        setState(() => _currentEvent = event);
+        if (event.status == 'live' && event.liveStreamUrl != null && event.liveStreamUrl!.isNotEmpty) {
+          _engagement.recordView('live', event.id, event.title);
+          _initLiveVideoPlayer(event.liveStreamUrl!);
+        } else {
           setState(() {
-            _currentEvent = event;
+            _disposeVideoControllers();
+            _videoErrorMessage = null;
           });
-          if (event.status == 'live' && event.liveStreamUrl != null && event.liveStreamUrl!.isNotEmpty) {
-            _initLiveVideoPlayer(event.liveStreamUrl!);
-          }
         }
       }
     } catch (_) {}
@@ -79,22 +94,33 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
 
   void _applyCaption(Map<String, dynamic> row) {
     if (!mounted) return;
+    final isLive = row['is_live'] == true;
+    final playbackUrl = row['playback_url'] as String?;
     final title = (row['title'] as String?) ?? '';
     final speaker = row['speaker'] as String?;
     final theme = row['theme'] as String?;
     final current = _currentEvent;
+
     setState(() {
       _currentEvent = ChurchEvent(
         id: current?.id ?? 'studio-live',
         title: title.isNotEmpty ? title : (current?.title ?? 'Culte'),
         description: current?.description,
         startTime: current?.startTime ?? DateTime.now(),
-        status: current?.status ?? 'scheduled',
-        liveStreamUrl: current?.liveStreamUrl,
+        status: isLive && playbackUrl != null && playbackUrl.isNotEmpty ? 'live' : 'scheduled',
+        liveStreamUrl: isLive ? playbackUrl : null,
         speaker: (speaker != null && speaker.isNotEmpty) ? speaker : current?.speaker,
         theme: (theme != null && theme.isNotEmpty) ? theme : current?.theme,
       );
     });
+
+    if (!isLive) {
+      _disposeVideoControllers();
+    } else if (playbackUrl != null &&
+        playbackUrl.isNotEmpty &&
+        playbackUrl != current?.liveStreamUrl) {
+      _initLiveVideoPlayer(playbackUrl);
+    }
   }
 
   Future<void> _loadDataAndStream() async {
@@ -111,7 +137,10 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
         });
 
         if (event.status == 'live' && event.liveStreamUrl != null && event.liveStreamUrl!.isNotEmpty) {
+          _engagement.recordView('live', event.id, event.title);
           _initLiveVideoPlayer(event.liveStreamUrl!);
+        } else {
+          _disposeVideoControllers();
         }
       }
     } catch (_) {
@@ -119,17 +148,12 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     }
   }
 
-  /// Initialise le lecteur vidéo matériel réel (HLS .m3u8 ou flux hébergé)
   Future<void> _initLiveVideoPlayer(String streamUrl) async {
     if (_isStudioJpeg(streamUrl)) {
-      _chewieController?.dispose();
-      _videoPlayerController?.dispose();
-      _chewieController = null;
-      _videoPlayerController = null;
+      _disposeVideoControllers();
       if (mounted) {
         setState(() {
           _studioFrameUrl = _studioFrameEndpoint(streamUrl);
-          _isVideoPlayerInitialized = false;
           _videoErrorMessage = null;
         });
       }
@@ -149,7 +173,7 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
       _chewieController = ChewieController(
         videoPlayerController: _videoPlayerController!,
         autoPlay: true,
-        looping: true,
+        looping: false,
         aspectRatio: _videoPlayerController!.value.aspectRatio == 0
             ? 16 / 9
             : _videoPlayerController!.value.aspectRatio,
@@ -182,7 +206,7 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
       if (mounted) {
         setState(() {
           _isVideoPlayerInitialized = false;
-          _videoErrorMessage = 'Flux en direct non disponible pour le moment.';
+          _videoErrorMessage = 'Le flux vidéo se charge ou la diffusion vient de démarrer.';
         });
       }
     }
@@ -192,21 +216,20 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     final uri = Uri.parse(replay.url);
     if (await canLaunchUrl(uri)) {
       await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else {
-      if (mounted) {
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(
-            content: Text('Impossible d\'ouvrir le lien : ${replay.url}'),
-            backgroundColor: EeccColors.danger,
-          ),
-        );
-      }
+    } else if (mounted) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(
+          content: Text('Impossible d\'ouvrir le lien : ${replay.url}'),
+          backgroundColor: EeccColors.danger,
+        ),
+      );
     }
   }
 
   @override
   Widget build(BuildContext context) {
     final isLive = _currentEvent?.status == 'live';
+    final event = _currentEvent;
 
     return Scaffold(
       backgroundColor: EeccColors.background,
@@ -225,6 +248,17 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
           ],
         ),
         actions: [
+          if (event != null)
+            IconButton(
+              tooltip: 'Partager',
+              icon: const Icon(Icons.share_rounded, color: EeccColors.primary),
+              onPressed: () => _engagement.shareContent(
+                contentType: 'live',
+                contentId: event.id,
+                title: event.title,
+                subtitle: event.speaker,
+              ),
+            ),
           IconButton(
             tooltip: 'Actualiser depuis Supabase',
             icon: const Icon(Icons.refresh_rounded, color: EeccColors.textSecondary),
@@ -236,28 +270,27 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
           ? const Center(child: CircularProgressIndicator(color: EeccColors.primary))
           : Column(
               children: [
-                // 1. ZONE DE LECTURE VIDÉO OFFICIELLE
                 AspectRatio(
                   aspectRatio: 16 / 9,
                   child: Stack(
                     children: [
-                      Positioned.fill(child: _buildVideoArea(_currentEvent, isLive)),
-                      Positioned(
-                        right: 6,
-                        bottom: 6,
-                        child: Row(
-                          children: [
-                            _fullButton(Icons.stay_current_landscape, false),
-                            const SizedBox(width: 6),
-                            _fullButton(Icons.stay_current_portrait, true),
-                          ],
+                      Positioned.fill(child: _buildVideoArea(event, isLive)),
+                      if (isLive)
+                        Positioned(
+                          right: 6,
+                          bottom: 6,
+                          child: Row(
+                            children: [
+                              _fullButton(Icons.stay_current_landscape, false),
+                              const SizedBox(width: 6),
+                              _fullButton(Icons.stay_current_portrait, true),
+                            ],
+                          ),
                         ),
-                      ),
                     ],
                   ),
                 ),
 
-                // 2. BANDEAU DE STATUT OFFICIEL
                 Container(
                   color: EeccColors.surface,
                   padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
@@ -283,7 +316,7 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
                               const SizedBox(width: 6),
                             ],
                             Text(
-                              isLive ? 'EN DIRECT' : 'PROGRAMMÉ',
+                              isLive ? 'EN DIRECT' : 'HORS DIRECT',
                               style: TextStyle(
                                 color: isLive ? Colors.white : EeccColors.textSecondary,
                                 fontWeight: FontWeight.bold,
@@ -296,45 +329,38 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
                       const SizedBox(width: 10),
                       Expanded(
                         child: Text(
-                          _currentEvent?.title ?? 'Culte dominical EECC',
+                          event?.title ?? 'Culte dominical EECC',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 14),
                           maxLines: 1,
                           overflow: TextOverflow.ellipsis,
-                        ),
-                      ),
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                        decoration: BoxDecoration(
-                          color: EeccColors.primary.withOpacity(0.1),
-                          borderRadius: BorderRadius.circular(4),
-                        ),
-                        child: const Text(
-                          'Cloud Supabase',
-                          style: TextStyle(fontSize: 10, color: EeccColors.primary, fontWeight: FontWeight.bold),
                         ),
                       ),
                     ],
                   ),
                 ),
 
-                // 3. ONGLET DE NAVIGATION (Infos Culte / Replays)
                 TabBar(
                   controller: _tabController,
                   indicatorColor: EeccColors.primary,
                   labelColor: EeccColors.primary,
                   unselectedLabelColor: EeccColors.textSecondary,
                   tabs: const [
-                    Tab(text: 'Détails du Culte'),
-                    Tab(text: 'Replays Disponibles'),
+                    Tab(text: 'Détails'),
+                    Tab(text: 'Commentaires'),
+                    Tab(text: 'Replays'),
                   ],
                 ),
 
-                // 4. CONTENU DE L'ONGLET
                 Expanded(
                   child: TabBarView(
                     controller: _tabController,
                     children: [
-                      _buildEventDetailsTab(_currentEvent),
+                      _buildEventDetailsTab(event),
+                      ContentCommentsPanel(
+                        contentType: 'live',
+                        contentId: event?.id ?? 'studio-live',
+                        contentTitle: event?.title ?? 'Culte en direct EECC',
+                      ),
                       _buildReplaysTab(),
                     ],
                   ),
@@ -455,7 +481,13 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
   Widget _buildVideoArea(ChurchEvent? event, bool isLive) {
     if (!isLive) {
       return Container(
-        color: const Color(0xFF0D1117),
+        decoration: const BoxDecoration(
+          gradient: LinearGradient(
+            colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+          ),
+        ),
         child: Center(
           child: Padding(
             padding: const EdgeInsets.all(20),
@@ -468,19 +500,19 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
                 ),
                 const SizedBox(height: 12),
                 const Text(
-                  'DIFFUSION EN ATTENTE DU DIRECT',
+                  'AUCUN DIRECT EN COURS',
                   style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13, letterSpacing: 0.5),
                 ),
                 const SizedBox(height: 6),
                 const Text(
-                  'Le culte officiel n\'a pas encore démarré.',
+                  'Le culte apparaîtra ici automatiquement dès que la régie EECC Studio lancera le direct.',
                   textAlign: TextAlign.center,
-                  style: TextStyle(color: EeccColors.textSecondary, fontSize: 12),
+                  style: TextStyle(color: Colors.white70, fontSize: 12),
                 ),
                 const SizedBox(height: 12),
                 OutlinedButton.icon(
                   style: OutlinedButton.styleFrom(
-                    side: const BorderSide(color: Colors.white24),
+                    side: const BorderSide(color: Colors.white30),
                     foregroundColor: Colors.white,
                   ),
                   icon: const Icon(Icons.refresh_rounded, size: 16),
@@ -502,44 +534,40 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
       return Chewie(controller: _chewieController!);
     }
 
-    if (event?.liveStreamUrl != null && event!.liveStreamUrl!.isNotEmpty) {
-      final streamUrl = event.liveStreamUrl!;
-      return Container(
-        color: Colors.black,
-        child: Center(
+    return Container(
+      decoration: const BoxDecoration(
+        gradient: LinearGradient(
+          colors: [Color(0xFF0F172A), Color(0xFF1E293B)],
+          begin: Alignment.topLeft,
+          end: Alignment.bottomRight,
+        ),
+      ),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(16),
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
               const CircularProgressIndicator(color: EeccColors.liveRed),
               const SizedBox(height: 12),
-              const Text('Connexion au flux en direct Supabase...', style: TextStyle(color: Colors.white, fontSize: 12)),
-              const SizedBox(height: 10),
-              ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(
-                  backgroundColor: EeccColors.primary,
-                  foregroundColor: Colors.white,
-                ),
-                icon: const Icon(Icons.open_in_browser_rounded, size: 16),
-                label: const Text('Ouvrir le flux officiel'),
-                onPressed: () async {
-                  final uri = Uri.parse(streamUrl);
-                  if (await canLaunchUrl(uri)) {
-                    await launchUrl(uri, mode: LaunchMode.externalApplication);
-                  }
-                },
+              Text(
+                _videoErrorMessage ?? 'Connexion au flux vidéo Supabase...',
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: Colors.white, fontSize: 12),
               ),
+              const SizedBox(height: 10),
+              if (event?.liveStreamUrl != null)
+                OutlinedButton.icon(
+                  style: OutlinedButton.styleFrom(
+                    side: const BorderSide(color: Colors.white38),
+                    foregroundColor: Colors.white,
+                  ),
+                  icon: const Icon(Icons.refresh_rounded, size: 16),
+                  label: const Text('Réessayer le flux'),
+                  onPressed: () => _initLiveVideoPlayer(event!.liveStreamUrl!),
+                ),
             ],
           ),
-        ),
-      );
-    }
-
-    return Container(
-      color: Colors.black,
-      child: const Center(
-        child: Text(
-          'En attente du flux en direct...',
-          style: TextStyle(color: Colors.white70),
         ),
       ),
     );
@@ -581,7 +609,6 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
 
 class StudioProgramView extends StatefulWidget {
   const StudioProgramView({super.key, required this.frameUrl});
-
   final String frameUrl;
 
   @override
@@ -610,14 +637,14 @@ class _StudioProgramViewState extends State<StudioProgramView> {
   Widget build(BuildContext context) {
     final separator = widget.frameUrl.contains('?') ? '&' : '?';
     return ColoredBox(
-      color: Colors.black,
+      color: const Color(0xFF0F172A),
       child: Image.network(
         '${widget.frameUrl}${separator}t=$_tick',
         gaplessPlayback: true,
         fit: BoxFit.contain,
         errorBuilder: (_, __, ___) => const Center(
           child: Text(
-            'EECC Studio est en direct, mais aucune image n\'arrive encore.',
+            'EECC Studio est en direct, connexion au flux en cours…',
             textAlign: TextAlign.center,
             style: TextStyle(color: Colors.white70),
           ),

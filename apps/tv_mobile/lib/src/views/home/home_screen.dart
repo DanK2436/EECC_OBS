@@ -27,22 +27,27 @@ class _HomeScreenState extends State<HomeScreen> {
   List<CmsEventBanner> _banners = [];
   bool _isLoading = true;
   void Function()? _stopCaption;
+  dynamic _cmsChannel;
 
   @override
   void initState() {
     super.initState();
     _loadData();
     _stopCaption = _dataService.watchLiveCaption(_applyCaption);
+    _cmsChannel = _cms.subscribeToCmsChanges(_loadData);
   }
 
   @override
   void dispose() {
     _stopCaption?.call();
+    _cmsChannel?.unsubscribe();
     super.dispose();
   }
 
   void _applyCaption(Map<String, dynamic> row) {
     if (!mounted) return;
+    final isLive = row['is_live'] == true;
+    final playbackUrl = row['playback_url'] as String?;
     final title = (row['title'] as String?) ?? '';
     final speaker = row['speaker'] as String?;
     final theme = row['theme'] as String?;
@@ -53,8 +58,8 @@ class _HomeScreenState extends State<HomeScreen> {
         title: title.isNotEmpty ? title : (current?.title ?? 'Culte'),
         description: current?.description,
         startTime: current?.startTime ?? DateTime.now(),
-        status: current?.status ?? 'scheduled',
-        liveStreamUrl: current?.liveStreamUrl,
+        status: isLive && playbackUrl != null && playbackUrl.isNotEmpty ? 'live' : 'scheduled',
+        liveStreamUrl: isLive ? playbackUrl : null,
         speaker: (speaker != null && speaker.isNotEmpty) ? speaker : current?.speaker,
         theme: (theme != null && theme.isNotEmpty) ? theme : current?.theme,
       );

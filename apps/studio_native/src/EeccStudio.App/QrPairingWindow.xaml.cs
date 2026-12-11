@@ -1,9 +1,12 @@
 using System;
+using System.Collections.Generic;
 using System.Linq;
 using System.Text;
+using System.Threading.Tasks;
 using System.Windows;
 using System.Windows.Controls;
 using System.Windows.Threading;
+using EeccStudio.Broadcast;
 using EeccStudio.Core.Network;
 using EeccStudio.Core.Pairing;
 
@@ -15,7 +18,10 @@ public partial class QrPairingWindow : Window
     private readonly PairingBoard _board = new();
     private readonly DispatcherTimer _timer;
     private readonly ShownQr _shownQr = new();
+    private string? _lastSyncedToken;
+    private List<RouterDeviceInfo> _supabaseDevices = [];
     private bool _loading = true;
+    private int _tickCount;
 
     public QrPairingWindow(CameraServer server)
     {
@@ -24,11 +30,11 @@ public partial class QrPairingWindow : Window
         _server.OnCameraConnected += OnPhonesChanged;
         _server.OnCameraDisconnected += OnPhoneGone;
         _timer = new DispatcherTimer { Interval = TimeSpan.FromSeconds(1) };
-        _timer.Tick += (_, _) => ApplyDisplay();
+        _timer.Tick += async (_, _) => await TickAsync();
         Loaded += (_, _) => LoadAddresses();
     }
 
-    private void LoadAddresses()
+    private async void LoadAddresses()
     {
         _loading = true;
         CmbLan.Items.Clear();
@@ -38,16 +44,27 @@ public partial class QrPairingWindow : Window
         if (CmbLan.Items.Count == 0)
         {
             ShowUnavailable(_server.IsRunning
-                ? "Aucune adresse IPv4 privée utilisable n'a été détectée. Le QR n'est pas affiché et aucune adresse de remplacement n'est inventée."
-                : (_server.StartError ?? "Le serveur d'appairage n'écoute pas."));
+                ? "Aucune interface routeur/réseau privée détectée. Connectez le PC au routeur Wi-Fi."
+                : (_server.StartError ?? "Le service d'appairage n'écoute pas."));
             _loading = false;
             return;
         }
 
         CmbLan.SelectedIndex = 0;
         _loading = false;
-        ApplyDisplay();
+        await TickAsync();
         _timer.Start();
+    }
+
+    private async Task TickAsync()
+    {
+        _tickCount++;
+        ApplyDisplay();
+        if (_tickCount % 4 == 0)
+        {
+            _supabaseDevices = await RouterPairingService.FetchSessionDevicesAsync(_board.SessionCode);
+            RefreshPhones();
+        }
     }
 
     private void ApplyDisplay()
@@ -55,14 +72,15 @@ public partial class QrPairingWindow : Window
         RefreshPhones();
         if (!_server.IsRunning)
         {
-            ShowUnavailable(_server.StartError ?? "Le serveur d'appairage n'écoute pas.");
+            ShowUnavailable(_server.StartError ?? "Le service d'appairage n'écoute pas.");
             return;
         }
 
+        var selectedHost = CmbLan.SelectedItem as string;
         PairingDisplay display;
         try
         {
-            display = _board.Refresh(_server, CmbLan.SelectedItem as string);
+            display = _board.Refresh(_server, selectedHost);
         }
         catch (Exception ex)
         {
@@ -70,16 +88,33 @@ public partial class QrPairingWindow : Window
             return;
         }
 
+        var gateway = RouterPairingService.DetectRouterGateway(selectedHost);
+        var ticket = _board.CurrentTicket;
+        string? enrichedQrJson = display.QrJson;
+        if (display.ShowsQr && ticket != null)
+        {
+            var (sbUrl, sbKey) = EeccCloud.Resolve();
+            enrichedQrJson = ticket.ToQrJson(gateway, _board.SessionCode, sbUrl, sbKey);
+        }
+
         TxtCountdown.Text = display.Message;
         TxtServerStatus.Text = display.ShowsQr
-            ? "Le QR change après chaque téléphone validé. Un simple affichage ne consomme pas le jeton. Le même Wi-Fi ne garantit pas que le port soit joignable."
+            ? $"Session {_board.SessionCode} · Routeur : {gateway ?? selectedHost} · Maintenue dans Supabase."
             : string.Empty;
         TxtError.Text = display.ShowsQr ? string.Empty : display.Message;
-        if (!_shownQr.Apply(display.QrJson))
+
+        if (display.ShowsQr && ticket != null && !string.Equals(_lastSyncedToken, ticket.Token, StringComparison.Ordinal))
+        {
+            _lastSyncedToken = ticket.Token;
+            _ = SyncRouterSessionAsync(ticket, gateway);
+        }
+
+        if (!_shownQr.Apply(enrichedQrJson))
             return;
+
         try
         {
-            ImgQrCode.Source = display.QrJson == null ? null : QrCodeGenerator.GenerateQrCode(display.QrJson);
+            ImgQrCode.Source = enrichedQrJson == null ? null : QrCodeGenerator.GenerateQrCode(enrichedQrJson);
         }
         catch (Exception ex)
         {
@@ -87,12 +122,28 @@ public partial class QrPairingWindow : Window
         }
     }
 
+    private async Task SyncRouterSessionAsync(PairingTicket ticket, string? gateway)
+    {
+        TxtRouterSync.Text = "Synchronisation de la session routeur dans Supabase…";
+        var (ok, message) = await RouterPairingService.UpsertSessionAsync(
+            _board.SessionCode,
+            ticket.Token,
+            ticket.StudioName,
+            ticket.LanIpv4,
+            gateway,
+            ticket.Port,
+            32);
+        TxtRouterSync.Text = ok
+            ? $"Session routeur active dans Supabase ({_board.SessionCode})"
+            : message;
+    }
+
     private void RefreshPhones()
     {
         var phones = _server.ConnectedCameras.Values.OrderBy(phone => phone.SlotNumber).ToList();
-        if (phones.Count == 0 && _server.ReservedPhoneCount == 0)
+        if (phones.Count == 0 && _server.ReservedPhoneCount == 0 && _supabaseDevices.Count == 0)
         {
-            TxtPhones.Text = "En attente du téléphone. Aucun flux n'est simulé.";
+            TxtPhones.Text = "En attente d'EECC Caméra via le routeur et Supabase.";
             return;
         }
 
@@ -104,9 +155,15 @@ public partial class QrPairingWindow : Window
             builder.AppendLine($"{phone.StreamName} · {phone.DisplayName} · {phone.DeviceModel} · {phone.RemoteIp} · {battery} · {frame}");
         }
 
+        foreach (var dev in _supabaseDevices.Where(d => phones.All(p => !string.Equals(p.DeviceId, d.DeviceId, StringComparison.OrdinalIgnoreCase))))
+        {
+            var state = dev.IsConnected ? "synchronisé Supabase" : "en pause";
+            builder.AppendLine($"{dev.DeviceName} ({dev.Platform}) · {dev.LocalIp ?? "routeur"} · {state}");
+        }
+
         if (_server.ReservedPhoneCount > 0)
-            builder.AppendLine($"{_server.ReservedPhoneCount} téléphone(s) coupé(s), session encore récupérable.");
-        builder.Append($"Reliés {_server.ConnectedPhoneCount} / {CameraServer.MaxPhoneConnections}. Caméras physiques cataloguées : {_server.PhysicalCameraCount}, non comptées dans les 15.");
+            builder.AppendLine($"{_server.ReservedPhoneCount} téléphone(s) en reconnexion rapide.");
+        builder.Append($"Connectés : {_server.ConnectedPhoneCount} appareil(s) direct(s) · {_supabaseDevices.Count} enregistré(s) dans Supabase.");
         TxtPhones.Text = builder.ToString();
     }
 
@@ -117,7 +174,7 @@ public partial class QrPairingWindow : Window
         TxtServerStatus.Text = string.Empty;
         ImgQrCode.Source = null;
         _shownQr.Apply(null);
-        TxtPhones.Text = "Aucun QR tant que le serveur et une adresse privée ne sont pas disponibles.";
+        TxtPhones.Text = "Aucun QR tant que la connexion routeur est indisponible.";
     }
 
     private void OnPhonesChanged(CameraClient _) => Dispatcher.Invoke(ApplyDisplay);
@@ -132,6 +189,7 @@ public partial class QrPairingWindow : Window
 
     private void BtnRenew_Click(object sender, RoutedEventArgs e)
     {
+        _lastSyncedToken = null;
         _board.RequestReplacement();
         ApplyDisplay();
     }
@@ -147,7 +205,7 @@ public partial class QrPairingWindow : Window
         try
         {
             Clipboard.SetText(_shownQr.Json);
-            TxtError.Text = "Code temporaire copié. Il expire et ne sert qu'une fois.";
+            TxtError.Text = "Code de session routeur + Supabase copié.";
         }
         catch (Exception ex)
         {

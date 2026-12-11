@@ -51,18 +51,10 @@
                         <Setter Property="Foreground" Value="#FFFFFF"/>
                     </Trigger>
                     <Trigger Property="IsSelected" Value="True">
-                        <Setter Property="Background" Value="#30363D"/>
+                        <Setter Property="Background" Value="#0284C7"/>
                         <Setter Property="Foreground" Value="#FFFFFF"/>
                     </Trigger>
                 </Style.Triggers>
-            </Style>
-
-            <Style TargetType="ComboBox">
-                <Setter Property="Background" Value="#0D1117"/>
-                <Setter Property="Foreground" Value="#F0F6FC"/>
-                <Setter Property="BorderBrush" Value="#30363D"/>
-                <Setter Property="BorderThickness" Value="1"/>
-                <Setter Property="Padding" Value="8,5"/>
             </Style>
 
             <!-- 4. STYLE INFOBULLES (TOOLTIP) OBS SOMBRE -->

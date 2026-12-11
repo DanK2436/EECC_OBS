@@ -39,14 +39,9 @@
             <Setter Property="BorderBrush" Value="#D29922"/>
         </Style>
 
-        <!-- Style des Onglets OBS -->
-        <Style x:Key="ObsTabItem" TargetType="TabItem">
-            <Setter Property="Background" Value="#161B22"/>
-            <Setter Property="Foreground" Value="#8B949E"/>
-            <Setter Property="FontWeight" Value="SemiBold"/>
+        <!-- Style des Onglets OBS (hérite du template global bleu ciel) -->
+        <Style x:Key="ObsTabItem" TargetType="TabItem" BasedOn="{StaticResource {x:Type TabItem}}">
             <Setter Property="FontSize" Value="13"/>
-            <Setter Property="Padding" Value="14,8"/>
-            <Setter Property="BorderThickness" Value="0"/>
         </Style>
 
         <!-- Style DataGrid OBS Dark -->
@@ -113,15 +108,15 @@
                     <Border Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="22">
                         <StackPanel>
                             <TextBlock Text="CULTE EN DIRECT" FontSize="11" FontWeight="Bold" Foreground="#E03232"/>
-                            <TextBlock Text="Publier sur EECC TV" FontSize="26" FontWeight="SemiBold" Foreground="White" Margin="0,6,0,8"/>
-                            <TextBlock Text="Le téléphone des fidèles lit cette adresse dans Supabase. Elle doit être joignable depuis leur réseau, en général le Wi-Fi de l'église."
-                                       Foreground="#8E9297" TextWrapping="Wrap" Margin="0,0,0,18"/>
+                            <TextBlock Text="Publier sur EECC TV (Cloud Supabase)" FontSize="24" FontWeight="SemiBold" Foreground="White" Margin="0,6,0,8"/>
+                            <TextBlock Text="Le flux est relayé et publié directement sur Supabase Cloud afin que tous les fidèles reçoivent le direct sur EECC TV, quel que soit leur réseau."
+                                       Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,18"/>
                             <TextBlock Text="Titre du culte" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                             <TextBox x:Name="TxtLiveTitle" Padding="8,6" Margin="0,0,0,12" Background="#0D1117" Foreground="White" BorderBrush="#30363D" TextChanged="LiveCaption_TextChanged"/>
                             <TextBlock Text="Orateur" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                             <TextBox x:Name="TxtLiveSpeaker" Padding="8,6" Margin="0,0,0,12" Background="#0D1117" Foreground="White" BorderBrush="#30363D" TextChanged="LiveCaption_TextChanged"/>
-                            <TextBlock Text="Adresse du flux" Foreground="#C9D1D9" Margin="0,0,0,4"/>
-                            <TextBox x:Name="TxtLiveUrl" Padding="8,6" Margin="0,0,0,18" Background="#0D1117" Foreground="White" BorderBrush="#30363D"/>
+                            <TextBlock Text="URL de diffusion Supabase" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+                            <TextBox x:Name="TxtLiveUrl" Padding="8,6" Margin="0,0,0,18" Background="#0D1117" Foreground="#38BDF8" BorderBrush="#30363D"/>
                             <StackPanel Orientation="Horizontal">
                                 <Button Content="Mettre en direct" Style="{StaticResource ObsPrimaryButton}" Click="BtnPublishLive_Click"/>
                                 <Button Content="Terminer le direct" Style="{StaticResource ObsDangerButton}" Click="BtnEndLive_Click"/>

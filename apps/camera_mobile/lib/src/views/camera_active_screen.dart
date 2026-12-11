@@ -5,13 +5,16 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import '../constants/colors.dart';
+import '../models/live_camera_settings.dart';
 import '../models/session_config.dart';
 import '../pairing/studio_link_phase.dart';
+import '../services/router_supabase_sync_service.dart';
 import '../services/studio_connection_service.dart';
 import '../services/webrtc_camera_stream_service.dart';
 
 /// Écran Caméra Active d'EECC Caméra
-/// Supporte une cadence ultra-haute vitesse jusqu'à 300 FPS et une résolution jusqu'au 16K HD
+/// Supporte les 13 réglages colorimétriques & audio en direct sans coupure de connexion
+/// et la synchronisation continue routeur + Supabase.
 class CameraActiveScreen extends StatefulWidget {
   final StudioSessionConfig config;
 
@@ -25,11 +28,13 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   static const MethodChannel _device = MethodChannel('cd.eecc.camera/device');
   late StudioConnectionService _connectionService;
   WebrtcCameraStreamService? _webrtcService;
+  Timer? _supabaseSyncTimer;
 
   // États réseau et Studio
   TallyState _tally = TallyState.standby;
   StudioLinkPhase _phase = StudioLinkPhase.disconnected;
   bool _isConnected = false;
+  bool _supabaseSynced = false;
   bool _isStreamingFrames = false;
   bool _isCapturing = false;
   String _activeSlotName = '';
@@ -45,18 +50,22 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   bool _isCameraInitialized = false;
   String? _cameraErrorMessage;
 
-  // Contrôles optiques réels
+  // Contrôles optiques & panneau 13 réglages temps réel (sans coupure)
   bool _isTorchOn = false;
-  bool _isMuted = false;
   bool _isScreenLocked = false;
+  bool _showSettingsPanel = false;
+  final LiveCameraSettings _liveSettings = LiveCameraSettings();
+  double _minExposureOffset = -2.0;
+  double _maxExposureOffset = 2.0;
+
   double _currentZoom = 1.0;
   double _minZoom = 1.0;
   double _maxZoom = 4.0;
   double _baseScale = 1.0;
 
-  // Configuration Haute Performance (16K HD & 300 FPS)
-  ResolutionPreset _currentResolution = ResolutionPreset.max; // 16K HD / Plein capteur
-  int _targetFps = 300; // Cadence broadcast jusqu'à 300 FPS
+  // Configuration Haute Performance
+  ResolutionPreset _currentResolution = ResolutionPreset.max;
+  int _targetFps = 300;
   bool _isFlipped180 = false;
   bool _showRuleOfThirds = false;
 
@@ -71,11 +80,13 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
     _initHardwareCameras();
     _initStudioConnection();
+    _startSupabaseRouterSync();
   }
 
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _supabaseSyncTimer?.cancel();
     _keepAwake(false);
     _stopContinuousStreaming();
     _webrtcService?.dispose();
@@ -85,6 +96,24 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       DeviceOrientation.portraitUp,
     ]);
     super.dispose();
+  }
+
+  void _startSupabaseRouterSync() {
+    _syncSupabaseNow();
+    _supabaseSyncTimer = Timer.periodic(const Duration(seconds: 6), (_) {
+      if (mounted) _syncSupabaseNow();
+    });
+  }
+
+  Future<void> _syncSupabaseNow() async {
+    final ok = await RouterSupabaseSyncService.syncCameraSession(
+      config: widget.config,
+      deviceId: _connectionService.deviceId,
+      settings: _liveSettings,
+    );
+    if (mounted && ok != _supabaseSynced) {
+      setState(() => _supabaseSynced = ok);
+    }
   }
 
   @override
@@ -123,8 +152,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
     final controller = CameraController(
       description,
-      _currentResolution, // Plein capteur 16K HD / 4K UHD / 1080p
-      enableAudio: !_isMuted,
+      _currentResolution,
+      enableAudio: true, // On garde le flux ouvert et on mute dynamiquement sans réinitialiser la caméra
       imageFormatGroup: ImageFormatGroup.jpeg,
     );
 
@@ -137,6 +166,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       } catch (_) {}
       _minZoom = await controller.getMinZoomLevel();
       _maxZoom = (await controller.getMaxZoomLevel()).clamp(1.0, 5.0);
+      try {
+        _minExposureOffset = await controller.getMinExposureOffset();
+        _maxExposureOffset = await controller.getMaxExposureOffset();
+      } catch (_) {}
 
       _connectionService.setResolution(_getResolutionLabel(_currentResolution));
 
@@ -174,6 +207,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
           _keepAwake(connected);
           if (connected) {
             _startContinuousStreaming();
+            _connectionService.sendCameraSettings(_liveSettings.toJson());
           } else {
             _stopContinuousStreaming();
           }
@@ -204,14 +238,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
         }
       },
       onRejected: (code, message) {
-        if (mounted) {
-          setState(() => _linkMessage = message);
-        }
+        if (mounted) setState(() => _linkMessage = message);
       },
       onStatus: (status) {
-        if (mounted) {
-          setState(() => _linkMessage = status);
-        }
+        if (mounted) setState(() => _linkMessage = status);
       },
       onWebRtcAnswerReceived: (sdp) => _webrtcService?.handleRemoteAnswer(sdp),
       onIceCandidateReceived: (cand, sdpMid, mline) => _webrtcService?.handleRemoteIceCandidate(cand, sdpMid, mline),
@@ -251,7 +281,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       targetFps: _targetFps,
       maxBitrateKbps: 50000,
       isFrontCamera: _selectedCameraIndex == 1,
-      enableAudio: !_isMuted,
+      enableAudio: !_liveSettings.isMuted,
     );
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
@@ -324,7 +354,6 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     return out;
   }
 
-  /// Boucle de capture ultra-haute vitesse sans bride logicielle (jusqu'à 300 FPS)
   Future<void> _captureLoop() async {
     while (_isStreamingFrames && mounted) {
       if (_isConnected &&
@@ -345,11 +374,9 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
           _isCapturing = false;
         }
       }
-
-      // Calcul dynamique du délai selon la cadence cible demandée (jusqu'à 300 FPS)
       final int targetDelayMs = (1000 / _targetFps).floor();
       if (targetDelayMs <= 3) {
-        await Future.delayed(Duration.zero); // Cadence maximale capteur sans bride
+        await Future.delayed(Duration.zero);
       } else {
         await Future.delayed(Duration(milliseconds: targetDelayMs));
       }
@@ -372,6 +399,20 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       }
       setState(() => _isTorchOn = !_isTorchOn);
     } catch (_) {}
+  }
+
+  Future<void> _applyLiveSettingChange({bool applyExposure = false}) async {
+    if (applyExposure && _cameraController != null && _cameraController!.value.isInitialized) {
+      try {
+        final clamped = _liveSettings.exposure.clamp(_minExposureOffset, _maxExposureOffset);
+        await _cameraController!.setExposureOffset(clamped);
+      } catch (_) {}
+    }
+    if (_liveSettings.isMuted) {
+      _connectionService.updateAudioLevel(0);
+    }
+    _connectionService.sendCameraSettings(_liveSettings.toJson());
+    setState(() {});
   }
 
   String _getResolutionLabel(ResolutionPreset preset) {
@@ -424,7 +465,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       body: Stack(
         fit: StackFit.expand,
         children: [
-          // 1. APERÇU VIDÉO CAPTEUR
+          // 1. APERÇU VIDÉO TEMPS RÉEL (ColorFiltered applique les 13 réglages sans coupure)
           if (_isCameraInitialized && _cameraController != null)
             GestureDetector(
               onScaleStart: (details) => _baseScale = _currentZoom,
@@ -440,7 +481,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                   aspectRatio: _cameraController!.value.aspectRatio,
                   child: Transform.rotate(
                     angle: _isFlipped180 ? 3.141592653589793 : 0.0,
-                    child: CameraPreview(_cameraController!),
+                    child: ColorFiltered(
+                      colorFilter: _liveSettings.buildPreviewColorFilter(),
+                      child: CameraPreview(_cameraController!),
+                    ),
                   ),
                 ),
               ),
@@ -457,21 +501,17 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
               ),
             )
           else
-            const Center(
-              child: CircularProgressIndicator(color: EeccCamColors.accent),
-            ),
+            const Center(child: CircularProgressIndicator(color: EeccCamColors.accent)),
 
           // 1.5 GRILLE DE COMPOSITION
           if (_showRuleOfThirds)
             Positioned.fill(
               child: IgnorePointer(
-                child: CustomPaint(
-                  painter: _RuleOfThirdsPainter(),
-                ),
+                child: CustomPaint(painter: _RuleOfThirdsPainter()),
               ),
             ),
 
-          // 2. CADRE TALLY SOLIDE EN BORDURE
+          // 2. CADRE TALLY
           Positioned.fill(
             child: IgnorePointer(
               child: Container(
@@ -485,13 +525,13 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
             ),
           ),
 
-          // 3. BARRE TALLY SUPÉRIEURE SOLIDE
+          // 3. BARRE TALLY SUPÉRIEURE
           SafeArea(
             child: Align(
               alignment: Alignment.topCenter,
               child: Container(
                 margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
                 decoration: BoxDecoration(
                   color: tallyColor,
                   borderRadius: BorderRadius.circular(20),
@@ -499,108 +539,103 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const CircleAvatar(
-                      radius: 5,
-                      backgroundColor: Colors.white,
-                    ),
+                    const CircleAvatar(radius: 5, backgroundColor: Colors.white),
                     const SizedBox(width: 8),
                     Text(
                       _getTallyLabel(),
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w900,
-                        fontSize: 13,
-                        letterSpacing: 1,
-                      ),
+                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1),
                     ),
-                    const SizedBox(width: 12),
-                    if (_phase == StudioLinkPhase.connected && _activeSlotName.isNotEmpty)
-                      Text(
-                        '${widget.config.displayName} · n°$_activeSlotNumber',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 12,
-                          fontWeight: FontWeight.bold,
-                        ),
-                      ),
                     const SizedBox(width: 10),
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 2),
-                      decoration: BoxDecoration(
-                        color: Colors.black38,
-                        borderRadius: BorderRadius.circular(10),
+                    if (_supabaseSynced)
+                      Container(
+                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
+                        decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(10)),
+                        child: const Text('Routeur + Supabase', style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 10, fontWeight: FontWeight.bold)),
                       ),
-                      child: Text(
-                        '${_getResolutionLabel(_currentResolution)} · ${_targetFps} FPS',
-                        style: const TextStyle(color: Colors.white, fontSize: 10, fontWeight: FontWeight.bold),
-                      ),
-                    ),
                   ],
                 ),
               ),
             ),
           ),
 
-          // 4. PANNEAU LATÉRAL DES CONTRÔLES TACTILES FLOTTANTS
-          if (!_isScreenLocked)
+          // 4. PANNEAU LATÉRAL DE CONTRÔLES
+          if (!_isScreenLocked && !_showSettingsPanel)
             Positioned(
-              right: 16,
-              top: 70,
-              bottom: 70,
-              child: Column(
-                mainAxisAlignment: MainAxisAlignment.center,
-                children: [
-                  _buildActionButton(
-                    icon: _isTorchOn ? Icons.flash_on : Icons.flash_off,
-                    label: 'Torche',
-                    isActive: _isTorchOn,
-                    onTap: _toggleTorch,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildActionButton(
-                    icon: Icons.flip_camera_ios,
-                    label: 'Bascule',
-                    isActive: false,
-                    onTap: _switchCamera,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildActionButton(
-                    icon: _isMuted ? Icons.mic_off : Icons.mic,
-                    label: _isMuted ? 'Coupé' : 'Micro',
-                    isActive: !_isMuted,
-                    onTap: () {
-                      setState(() => _isMuted = !_isMuted);
-                      if (_isMuted) _connectionService.updateAudioLevel(0);
-                    },
-                  ),
-                  const SizedBox(height: 12),
-                  _buildActionButton(
-                    icon: Icons.tune_rounded,
-                    label: '16K/300',
-                    isActive: true,
-                    onTap: _showHighSpeedSettingsModal,
-                  ),
-                  const SizedBox(height: 12),
-                  _buildActionButton(
-                    icon: Icons.lock_open,
-                    label: 'Verrou',
-                    isActive: false,
-                    onTap: () {
-                      setState(() => _isScreenLocked = true);
-                    },
-                  ),
-                ],
+              right: 14,
+              top: 60,
+              bottom: 60,
+              child: SingleChildScrollView(
+                child: Column(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    _buildActionButton(
+                      icon: Icons.tune_rounded,
+                      label: 'Réglages',
+                      isActive: _showSettingsPanel,
+                      onTap: () => setState(() => _showSettingsPanel = true),
+                    ),
+                    const SizedBox(height: 10),
+                    _buildActionButton(
+                      icon: _liveSettings.isMuted ? Icons.mic_off : Icons.mic,
+                      label: _liveSettings.isMuted ? 'Coupé' : 'Micro',
+                      isActive: !_liveSettings.isMuted,
+                      onTap: () {
+                        _liveSettings.isMuted = !_liveSettings.isMuted;
+                        _applyLiveSettingChange();
+                        _syncSupabaseNow();
+                      },
+                    ),
+                    const SizedBox(height: 10),
+                    _buildActionButton(
+                      icon: _isTorchOn ? Icons.flash_on : Icons.flash_off,
+                      label: 'Torche',
+                      isActive: _isTorchOn,
+                      onTap: _toggleTorch,
+                    ),
+                    const SizedBox(height: 10),
+                    _buildActionButton(
+                      icon: Icons.flip_camera_ios,
+                      label: 'Bascule',
+                      isActive: false,
+                      onTap: _switchCamera,
+                    ),
+                    const SizedBox(height: 10),
+                    _buildActionButton(
+                      icon: Icons.speed_rounded,
+                      label: '16K/300',
+                      isActive: false,
+                      onTap: _showHighSpeedSettingsModal,
+                    ),
+                    const SizedBox(height: 10),
+                    _buildActionButton(
+                      icon: Icons.lock_open,
+                      label: 'Verrou',
+                      isActive: false,
+                      onTap: () => setState(() => _isScreenLocked = true),
+                    ),
+                  ],
+                ),
               ),
             ),
 
-          // 5. BANDEAU INFÉRIEUR DE TÉLÉMÉTRIE MATÉRIELLE SOLIDE
+          // 4.5 TIROIR LIVE DES 13 PARAMÈTRES (APERÇU EN DIRECT SANS COUPURE)
+          if (_showSettingsPanel)
+            Positioned(
+              top: 12,
+              right: 12,
+              bottom: 58,
+              width: (MediaQuery.of(context).size.width * 0.44).clamp(290.0, 390.0),
+              child: _buildLive13SettingsDrawer(),
+            ),
+
+          // 5. BANDEAU INFÉRIEUR DE TÉLÉMÉTRIE
           Positioned(
             left: 0,
             right: 0,
             bottom: 0,
             child: Container(
               color: EeccCamColors.surface.withOpacity(0.92),
-              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
               child: SafeArea(
                 top: false,
                 child: Row(
@@ -625,6 +660,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                                 fontSize: 12,
                                 fontWeight: FontWeight.bold,
                               ),
+                              overflow: TextOverflow.ellipsis,
                             ),
                           ),
                           if (_phase != StudioLinkPhase.connected && _connectionService.canReconnect)
@@ -637,24 +673,21 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                     ),
                     Row(
                       children: [
+                        if (_isScreenLocked)
+                          TextButton(
+                            onPressed: () => setState(() => _isScreenLocked = false),
+                            child: const Text('Déverrouiller', style: TextStyle(color: Colors.amber)),
+                          ),
                         Text(
                           _measuredFps > 0 ? '$_measuredFps / $_targetFps FPS' : '$_targetFps FPS cible',
-                          style: const TextStyle(
-                            color: EeccCamColors.telemetryGauge,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style: const TextStyle(color: EeccCamColors.telemetryGauge, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 12),
                         Text(
                           _measuredBitrate > 0 ? '$_measuredBitrate kbps' : 'débit actif',
-                          style: const TextStyle(
-                            color: EeccCamColors.telemetryGauge,
-                            fontSize: 12,
-                            fontWeight: FontWeight.bold,
-                          ),
+                          style: const TextStyle(color: EeccCamColors.telemetryGauge, fontSize: 12, fontWeight: FontWeight.bold),
                         ),
-                        const SizedBox(width: 14),
+                        const SizedBox(width: 8),
                         IconButton(
                           icon: const Icon(Icons.close, color: Colors.white, size: 20),
                           onPressed: () => Navigator.of(context).pop(),
@@ -669,6 +702,170 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
           ),
         ],
       ),
+    );
+  }
+
+  Widget _buildLive13SettingsDrawer() {
+    return Material(
+      color: const Color(0xE6111827),
+      borderRadius: BorderRadius.circular(16),
+      child: Container(
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: const Color(0xFF38BDF8), width: 1),
+        ),
+        child: Column(
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 10, 6, 6),
+              child: Row(
+                children: [
+                  const Icon(Icons.tune_rounded, color: Color(0xFF38BDF8), size: 18),
+                  const SizedBox(width: 8),
+                  const Expanded(
+                    child: Text(
+                      'Paramètres Live (Sans coupure)',
+                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                    ),
+                  ),
+                  TextButton(
+                    onPressed: () {
+                      _liveSettings.reset();
+                      _applyLiveSettingChange(applyExposure: true);
+                      _syncSupabaseNow();
+                    },
+                    child: const Text('Reset', style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 12)),
+                  ),
+                  IconButton(
+                    icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                    onPressed: () {
+                      _syncSupabaseNow();
+                      setState(() => _showSettingsPanel = false);
+                    },
+                  ),
+                ],
+              ),
+            ),
+            const Divider(height: 1, color: Colors.white24),
+            Expanded(
+              child: ListView(
+                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                children: [
+                  // 3. Couper le son
+                  SwitchListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    title: const Text('Couper le son', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    value: _liveSettings.isMuted,
+                    activeColor: EeccCamColors.tallyProgram,
+                    onChanged: (v) {
+                      _liveSettings.isMuted = v;
+                      _applyLiveSettingChange();
+                      _syncSupabaseNow();
+                    },
+                  ),
+                  // 1. Luminosité
+                  _sliderRow('Luminosité', _liveSettings.brightness, -1.0, 1.0, (v) {
+                    _liveSettings.brightness = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 2. Teint
+                  _sliderRow('Teint', _liveSettings.tint, -1.0, 1.0, (v) {
+                    _liveSettings.tint = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 4. Clarté
+                  _sliderRow('Clarté', _liveSettings.clarity, 0.0, 1.0, (v) {
+                    _liveSettings.clarity = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 5. Exposition
+                  _sliderRow('Exposition', _liveSettings.exposure, -2.0, 2.0, (v) {
+                    _liveSettings.exposure = v;
+                    _applyLiveSettingChange(applyExposure: true);
+                  }),
+                  // 6. Ombre
+                  _sliderRow('Ombre', _liveSettings.shadows, -1.0, 1.0, (v) {
+                    _liveSettings.shadows = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 7. Eclairage
+                  _sliderRow('Éclairage', _liveSettings.highlights, -1.0, 1.0, (v) {
+                    _liveSettings.highlights = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 8. Contraste
+                  _sliderRow('Contraste', _liveSettings.contrast, 0.5, 2.0, (v) {
+                    _liveSettings.contrast = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 9. Point Noir
+                  _sliderRow('Point Noir', _liveSettings.blackPoint, 0.0, 0.4, (v) {
+                    _liveSettings.blackPoint = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 10. Saturation
+                  _sliderRow('Saturation', _liveSettings.saturation, 0.0, 2.0, (v) {
+                    _liveSettings.saturation = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 11. Couleurs vives
+                  _sliderRow('Couleurs vives', _liveSettings.vibrance, -1.0, 1.0, (v) {
+                    _liveSettings.vibrance = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 12. Température de couleurs
+                  _sliderRow('Température de couleurs', _liveSettings.temperature, -1.0, 1.0, (v) {
+                    _liveSettings.temperature = v;
+                    _applyLiveSettingChange();
+                  }),
+                  // 13. Netteté
+                  _sliderRow('Netteté', _liveSettings.sharpness, 0.0, 1.0, (v) {
+                    _liveSettings.sharpness = v;
+                    _applyLiveSettingChange();
+                  }),
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _sliderRow(
+    String label,
+    double value,
+    double min,
+    double max,
+    ValueChanged<double> onChanged,
+  ) {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          mainAxisAlignment: MainAxisAlignment.spaceBetween,
+          children: [
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500)),
+            Text(value.toStringAsFixed(2), style: const TextStyle(color: Color(0xFF7DD3FC), fontSize: 11, fontFamily: 'monospace')),
+          ],
+        ),
+        SliderTheme(
+          data: SliderTheme.of(context).copyWith(
+            trackHeight: 2.5,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
+            activeTrackColor: const Color(0xFF38BDF8),
+            inactiveTrackColor: Colors.white24,
+            thumbColor: Colors.white,
+          ),
+          child: Slider(
+            value: value.clamp(min, max),
+            min: min,
+            max: max,
+            onChanged: onChanged,
+          ),
+        ),
+      ],
     );
   }
 
@@ -705,8 +902,6 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                       ),
                       const Divider(color: Colors.white24),
                       const SizedBox(height: 8),
-
-                      // SÉLECTION RÉSOLUTION (Jusqu'à 16K HD)
                       const Text('Résolution de capture :', style: TextStyle(color: Colors.white70, fontSize: 12)),
                       const SizedBox(height: 6),
                       Wrap(
@@ -718,9 +913,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                           _buildQualityChip('720p HD', ResolutionPreset.medium, setModalState),
                         ],
                       ),
-
                       const SizedBox(height: 16),
-                      // SÉLECTION CADENCE CIBLE (Jusqu'à 300 FPS)
                       const Text('Cadence d\'images par seconde (FPS) :', style: TextStyle(color: Colors.white70, fontSize: 12)),
                       const SizedBox(height: 6),
                       Wrap(
@@ -733,7 +926,6 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                           _buildFpsChip(30, '30 FPS', setModalState),
                         ],
                       ),
-
                       const SizedBox(height: 16),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
@@ -812,7 +1004,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     return GestureDetector(
       onTap: onTap,
       child: Container(
-        width: 52,
+        width: 54,
         height: 52,
         decoration: BoxDecoration(
           color: isActive ? EeccCamColors.accent : EeccCamColors.surface,
@@ -827,10 +1019,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
           children: [
             Icon(icon, color: Colors.white, size: 20),
             const SizedBox(height: 2),
-            Text(
-              label,
-              style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold),
-            ),
+            Text(label, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
           ],
         ),
       ),

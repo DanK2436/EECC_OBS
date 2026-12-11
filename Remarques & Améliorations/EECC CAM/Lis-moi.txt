@@ -1,0 +1,19 @@
+La connexion au code QR après avoir le scanner ça doit passer par le routeur qui va lié le logiciel et application EECC Caméra et tout maintenir par une table dans supabase.
+
+Il doit y avoir une page de paramètre qui permettra de modifier :
+
+- Luminosité
+- Teint
+- Couper le son
+- Clarté
+- Exposition
+- Ombre
+- Eclairage
+- Contraste
+- Point Noir
+- Saturation
+- Couleurs vives
+- température de couleurs
+- Netteté
+
+Et tout ça avec un aperçu en directe et sans coupure de connexion.

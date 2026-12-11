@@ -14,6 +14,9 @@ public sealed class PairingBoard
     private PairingTicket? _ticket;
     private bool _replace;
 
+    public PairingTicket? CurrentTicket => _ticket;
+    public string SessionCode { get; private set; } = "EECC-" + Guid.NewGuid().ToString("N")[..8].ToUpperInvariant();
+
     public void RequestReplacement() => _replace = true;
 
     public PairingDisplay Refresh(CameraServer server, string? lanIpv4)

@@ -1,7 +1,10 @@
 // ==============================================================================
 // EECC Ecosystem - Edge Function : brevo-send-otp
 // Génération et envoi sécurisé d'OTP à 5 caractères via Brevo
-// Conforme à la Section 20 du cahier des charges
+// Supporte :
+//   - purpose = 'withdrawal' (défaut, retrait de trésorerie)
+//   - purpose = 'registration' (validation OTP à la création de compte EECC TV)
+//   - purpose = 'admin_login' (validation OTP lors de la connexion Trésorerie Studio)
 // ==============================================================================
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
@@ -12,7 +15,6 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-// Générateur cryptographique d'OTP de 5 caractères non ambigus (exclut O, 0, I, 1)
 function generateSecure5CharOtp(): string {
   const charset = "23456789ABCDEFGHJKLMNPQRSTUVWXYZ";
   const randomBytes = new Uint8Array(5);
@@ -24,21 +26,46 @@ function generateSecure5CharOtp(): string {
   return result;
 }
 
-// Fonction de hachage SHA-256 avec sel
 async function hashOtpWithSalt(otp: string, salt: string): Promise<string> {
   const encoder = new TextEncoder();
-  const data = encoder.encode(otp + salt);
+  const data = encoder.encode(otp.toUpperCase().trim() + salt);
   const hashBuffer = await crypto.subtle.digest("SHA-256", data);
   const hashArray = Array.from(new Uint8Array(hashBuffer));
   return hashArray.map((b) => b.toString(16).padStart(2, "0")).join("");
 }
 
-// Masquage de l'adresse e-mail (ex: ad***@exemple.com)
 function maskEmail(email: string): string {
   const [user, domain] = email.split("@");
   if (!user || !domain) return "***@***";
-  const visible = user.slice(0, 2);
-  return `${visible}***@${domain}`;
+  return `${user.slice(0, 2)}***@${domain}`;
+}
+
+async function sendBrevoEmail(
+  brevoApiKey: string,
+  senderEmail: string,
+  senderName: string,
+  targetEmail: string,
+  subject: string,
+  htmlContent: string
+): Promise<{ ok: boolean; errorText?: string }> {
+  const brevoRes = await fetch("https://api.brevo.com/v3/smtp/email", {
+    method: "POST",
+    headers: {
+      "api-key": brevoApiKey,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({
+      sender: { name: senderName, email: senderEmail },
+      to: [{ email: targetEmail }],
+      subject,
+      htmlContent,
+    }),
+  });
+
+  if (!brevoRes.ok) {
+    return { ok: false, errorText: await brevoRes.text() };
+  }
+  return { ok: true };
 }
 
 serve(async (req) => {
@@ -50,11 +77,11 @@ serve(async (req) => {
     const supabaseUrl = Deno.env.get("SUPABASE_URL")!;
     const supabaseServiceKey = Deno.env.get("SUPABASE_SERVICE_ROLE_KEY")!;
     const brevoApiKey = Deno.env.get("BREVO_API_KEY");
-    const senderEmail = Deno.env.get("BREVO_SENDER_EMAIL") || "kandedan28@gmail.com";
-    const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Sécurité Trésorerie EECC";
+    const envSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL");
+    const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Sécurité EECC";
 
     if (!brevoApiKey) {
-      throw new Error("BREVO_API_KEY non configurée sur le serveur.");
+      throw new Error("BREVO_API_KEY non configurée sur le serveur Supabase.");
     }
 
     const authHeader = req.headers.get("Authorization");
@@ -65,7 +92,6 @@ serve(async (req) => {
       });
     }
 
-    // Client Supabase avec contexte utilisateur
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey);
     const token = authHeader.replace("Bearer ", "");
     const { data: { user }, error: userError } = await supabaseClient.auth.getUser(token);
@@ -77,23 +103,174 @@ serve(async (req) => {
       });
     }
 
-    // Vérifier les permissions du rôle (Trésorier ou Admin)
+    const body = await req.json();
+    const purpose = (body?.purpose as string) || (body?.withdrawal_id ? "withdrawal" : "registration");
+
+    const { data: settings } = await supabaseClient
+      .from("treasury_settings")
+      .select("verified_security_email, sender_email, otp_validity_minutes")
+      .eq("id", 1)
+      .maybeSingle();
+
+    // L'adresse d'expéditeur provient uniquement de la base Supabase ou des secrets serveur
+    const senderEmail = (settings?.sender_email || envSenderEmail || "").trim();
+    if (!senderEmail) {
+      return new Response(
+        JSON.stringify({ error: "Adresse e-mail d'expédition OTP non configurée dans Supabase." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    const validityMinutes = settings?.otp_validity_minutes || 10;
+    const otp = generateSecure5CharOtp();
+    const salt = crypto.randomUUID();
+    const otpHash = await hashOtpWithSalt(otp, salt);
+    const expiresAt = new Date(Date.now() + validityMinutes * 60 * 1000).toISOString();
+
+    if (purpose === "registration") {
+      const targetEmail = (body?.email || user.email || "").trim();
+      if (!targetEmail) {
+        return new Response(JSON.stringify({ error: "Adresse e-mail utilisateur introuvable" }), {
+          status: 400,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      await supabaseClient
+        .from("profiles")
+        .update({
+          registration_otp_hash: otpHash,
+          registration_otp_salt: salt,
+          registration_otp_expires_at: expiresAt,
+          registration_otp_attempts: 0,
+        })
+        .eq("id", user.id);
+
+      const emailResult = await sendBrevoEmail(
+        brevoApiKey,
+        senderEmail,
+        "EECC TV — Compte Fidèle",
+        targetEmail,
+        `[EECC TV] Votre code de validation : ${otp}`,
+        `
+          <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+            <h2 style="color: #0284c7; margin-top: 0;">Bienvenue sur EECC TV</h2>
+            <p>Voici votre code de confirmation à 5 caractères pour finaliser votre inscription :</p>
+            <div style="text-align: center; margin: 28px 0;">
+              <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #0f172a; background: #e0f2fe; padding: 14px 24px; border-radius: 10px; display: inline-block;">
+                ${otp}
+              </div>
+              <p style="font-size: 13px; color: #64748b; margin-top: 10px;">Valable pendant ${validityMinutes} minutes. Ce code ne vous sera plus demandé lors de vos prochaines connexions.</p>
+            </div>
+          </div>
+        `
+      );
+
+      if (!emailResult.ok) {
+        console.error("Erreur API Brevo (registration):", emailResult.errorText);
+        return new Response(JSON.stringify({ error: "Échec d'envoi de l'e-mail de confirmation" }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          purpose: "registration",
+          masked_email: maskEmail(targetEmail),
+          expires_in_minutes: validityMinutes,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Pour withdrawal et admin_login : rôle trésorier ou admin obligatoire
     const { data: userRole } = await supabaseClient
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
       .in("role", ["treasurer", "admin"])
-      .single();
+      .maybeSingle();
 
     if (!userRole) {
-      return new Response(JSON.stringify({ error: "Permissions insuffisantes (Rôle Trésorier requis)" }), {
+      return new Response(JSON.stringify({ error: "Permissions insuffisantes (Rôle Admin ou Trésorier requis)" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // Récupérer les paramètres de la demande
-    const { withdrawal_id } = await req.json();
+    const targetEmail = (settings?.verified_security_email || "").trim();
+    if (!targetEmail) {
+      return new Response(
+        JSON.stringify({ error: "Aucune adresse e-mail de sécurité configurée dans Supabase" }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    if (purpose === "admin_login") {
+      const adminValidity = settings?.otp_validity_minutes || 5;
+      const adminExpires = new Date(Date.now() + adminValidity * 60 * 1000).toISOString();
+
+      await supabaseClient
+        .from("treasury_settings")
+        .update({
+          admin_otp_hash: otpHash,
+          admin_otp_salt: salt,
+          admin_otp_expires_at: adminExpires,
+          admin_otp_attempts: 0,
+        })
+        .eq("id", 1);
+
+      const emailResult = await sendBrevoEmail(
+        brevoApiKey,
+        senderEmail,
+        senderName,
+        targetEmail,
+        `[EECC Studio] Code de connexion Trésorerie : ${otp}`,
+        `
+          <div style="font-family: sans-serif; max-width: 560px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 12px;">
+            <h2 style="color: #0284c7; margin-top: 0;">Connexion à l'espace Trésorerie EECC Studio</h2>
+            <p>Un accès administrateur a été demandé pour le module Trésorerie et Statistiques.</p>
+            <div style="text-align: center; margin: 28px 0;">
+              <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #0f172a; background: #e0f2fe; padding: 14px 24px; border-radius: 10px; display: inline-block;">
+                ${otp}
+              </div>
+              <p style="font-size: 13px; color: #e11d48; margin-top: 10px;">Expire dans ${adminValidity} minutes.</p>
+            </div>
+          </div>
+        `
+      );
+
+      if (!emailResult.ok) {
+        console.error("Erreur API Brevo (admin_login):", emailResult.errorText);
+        return new Response(JSON.stringify({ error: "Échec d'envoi du code OTP administrateur" }), {
+          status: 502,
+          headers: { ...corsHeaders, "Content-Type": "application/json" },
+        });
+      }
+
+      await supabaseClient.rpc("log_audit_event", {
+        p_actor_id: user.id,
+        p_action: "ADMIN_LOGIN_OTP_SENT",
+        p_entity_type: "treasury_settings",
+        p_entity_id: "1",
+        p_metadata: { masked_email: maskEmail(targetEmail), expires_at: adminExpires },
+      });
+
+      return new Response(
+        JSON.stringify({
+          success: true,
+          purpose: "admin_login",
+          masked_email: maskEmail(targetEmail),
+          expires_in_minutes: adminValidity,
+        }),
+        { headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+
+    // Cas standard : retrait (withdrawal)
+    const withdrawal_id = body?.withdrawal_id;
     if (!withdrawal_id) {
       return new Response(JSON.stringify({ error: "withdrawal_id requis" }), {
         status: 400,
@@ -101,7 +278,6 @@ serve(async (req) => {
       });
     }
 
-    // Récupérer la demande de retrait
     const { data: withdrawal, error: wError } = await supabaseClient
       .from("withdrawal_requests")
       .select("*")
@@ -115,30 +291,9 @@ serve(async (req) => {
       });
     }
 
-    // Récupérer l'adresse e-mail vérifiée de sécurité
-    const { data: settings } = await supabaseClient
-      .from("treasury_settings")
-      .select("verified_security_email, otp_validity_minutes")
-      .eq("id", 1)
-      .single();
+    const withdrawValidity = settings?.otp_validity_minutes || 5;
+    const withdrawExpires = new Date(Date.now() + withdrawValidity * 60 * 1000).toISOString();
 
-    const targetEmail = settings?.verified_security_email;
-    const validityMinutes = settings?.otp_validity_minutes || 5;
-
-    if (!targetEmail) {
-      return new Response(JSON.stringify({ error: "Aucune adresse e-mail de sécurité configurée" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
-    }
-
-    // Générer l'OTP et le sel
-    const otp = generateSecure5CharOtp();
-    const salt = crypto.randomUUID();
-    const otpHash = await hashOtpWithSalt(otp, salt);
-    const expiresAt = new Date(Date.now() + validityMinutes * 60 * 1000).toISOString();
-
-    // Mettre à jour la demande de retrait
     await supabaseClient
       .from("withdrawal_requests")
       .update({
@@ -146,16 +301,17 @@ serve(async (req) => {
         otp_hash: otpHash,
         otp_salt: salt,
         otp_attempts: 0,
-        otp_expires_at: expiresAt,
+        otp_expires_at: withdrawExpires,
       })
       .eq("id", withdrawal_id);
 
-    // Envoyer l'e-mail via Brevo
-    const emailPayload = {
-      sender: { name: senderName, email: senderEmail },
-      to: [{ email: targetEmail }],
-      subject: `[EECC Trésorerie] Code de confirmation de retrait : ${otp}`,
-      htmlContent: `
+    const emailResult = await sendBrevoEmail(
+      brevoApiKey,
+      senderEmail,
+      senderName,
+      targetEmail,
+      `[EECC Trésorerie] Code de confirmation de retrait : ${otp}`,
+      `
         <div style="font-family: sans-serif; max-width: 600px; margin: 0 auto; padding: 20px; border: 1px solid #e0e0e0; border-radius: 8px;">
           <h2 style="color: #1a365d;">Confirmation de retrait de trésorerie</h2>
           <p>Une demande de retrait de fonds a été initiée depuis EECC Studio.</p>
@@ -170,34 +326,23 @@ serve(async (req) => {
             <div style="font-size: 32px; font-weight: bold; letter-spacing: 8px; color: #2b6cb0; background: #edf2f7; padding: 12px; border-radius: 6px; display: inline-block;">
               ${otp}
             </div>
-            <p style="font-size: 13px; color: #e53e3e; margin-top: 8px;">Ce code expire dans ${validityMinutes} minutes.</p>
+            <p style="font-size: 13px; color: #e53e3e; margin-top: 8px;">Ce code expire dans ${withdrawValidity} minutes.</p>
           </div>
           <p style="font-size: 12px; color: #a0aec0; border-top: 1px solid #e2e8f0; padding-top: 10px;">
             Si vous n’êtes pas à l’origine de cette demande, contactez immédiatement l’administrateur de l’église.
           </p>
         </div>
-      `,
-    };
+      `
+    );
 
-    const brevoRes = await fetch("https://api.brevo.com/v3/smtp/email", {
-      method: "POST",
-      headers: {
-        "api-key": brevoApiKey,
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify(emailPayload),
-    });
-
-    if (!brevoRes.ok) {
-      const errText = await brevoRes.text();
-      console.error("Erreur API Brevo:", errText);
+    if (!emailResult.ok) {
+      console.error("Erreur API Brevo:", emailResult.errorText);
       return new Response(JSON.stringify({ error: "Échec d'envoi de l'e-mail de confirmation" }), {
         status: 502,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
     }
 
-    // Journaliser l'envoi dans les logs d'audit (sans JAMAIS consigner le code OTP)
     await supabaseClient.rpc("log_audit_event", {
       p_actor_id: user.id,
       p_action: "OTP_SENT",
@@ -206,19 +351,18 @@ serve(async (req) => {
       p_metadata: {
         reference: withdrawal.reference,
         masked_email: maskEmail(targetEmail),
-        expires_at: expiresAt,
+        expires_at: withdrawExpires,
       },
     });
 
     return new Response(
       JSON.stringify({
         success: true,
+        purpose: "withdrawal",
         masked_email: maskEmail(targetEmail),
-        expires_in_minutes: validityMinutes,
+        expires_in_minutes: withdrawValidity,
       }),
-      {
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      }
+      { headers: { ...corsHeaders, "Content-Type": "application/json" } }
     );
   } catch (error) {
     return new Response(JSON.stringify({ error: (error as Error).message }), {

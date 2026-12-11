@@ -226,8 +226,19 @@ public sealed class PublicProgramRelay
 
     private static int ReadPort(string url)
     {
-        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) && uri.Port > 0)
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri) &&
+            (uri.IsLoopback || LanAddresses.IsPrivateIpv4Host(uri.Host)) &&
+            uri.Port > 0)
+        {
             return uri.Port;
+        }
         return 8089;
+    }
+
+    private static class LanAddresses
+    {
+        public static bool IsPrivateIpv4Host(string host) =>
+            System.Net.IPAddress.TryParse(host, out var ip) &&
+            ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork;
     }
 }

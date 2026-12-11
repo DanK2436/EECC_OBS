@@ -1236,29 +1236,23 @@ namespace EeccStudio
         private void MenuLanStatus_Click(object sender, RoutedEventArgs e)
         {
             var localIp = _cameraServer.GetLocalIpAddress();
-            var addressLine = localIp.Length == 0
-                ? "Aucune adresse IPv4 privée utilisable n'a été détectée."
-                : $"Adresse détectée : http://{localIp}:{_cameraServer.ListeningPort}/live/stream";
+            var gateway = RouterPairingService.DetectRouterGateway(localIp);
+            var routeLine = localIp.Length == 0
+                ? "Aucune interface routeur détectée."
+                : $"Passerelle routeur : {gateway ?? localIp} (Studio : {localIp})";
             MessageBox.Show(
-                addressLine + "\n\n" +
-                "Le même nom de Wi-Fi ne garantit pas que les téléphones joignent Studio. " +
-                "Un pare-feu, un réseau invité ou l'isolation des clients peut bloquer le port. " +
-                "Aucune image n'est affichée tant qu'un téléphone appairé n'en a pas envoyé.",
-                "Réseau local",
+                routeLine + "\n" +
+                $"Relais EECC TV : {EeccStudio.Broadcast.PublicProgramRelay.PlaybackUrl}\n\n" +
+                "Les caméras mobiles passent par le routeur et sont synchronisées dans Supabase.",
+                "État Routeur & Cloud Supabase",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
 
         private void MenuTreasury_Click(object sender, RoutedEventArgs e)
         {
-            MessageBox.Show(
-                "Module Trésorerie & Dons MaishaPay\n\n" +
-                "Solde Dons en Direct : 1,450.00 USD (M-Pesa / Airtel Money / Orange Money)\n" +
-                "Dîmes & Offrandes Culte : 3,820,000 CDF\n" +
-                "Statut Passerelle : Connecté (MaishaPay API Active)",
-                "Trésorerie EECC",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            var win = new TreasuryAdminWindow { Owner = this };
+            win.Show();
         }
 
         private void MenuCmsManager_Click(object sender, RoutedEventArgs e)
@@ -1905,7 +1899,7 @@ namespace EeccStudio
             var height = _gpuCompositor?.CanvasHeight ?? 1080;
             var fps = _gpuCompositor?.CanvasFps ?? 60;
             MessageBox.Show(
-                $"Canevas conservé : {width}×{height} à {fps} images/s.\nDurée de transition : 300 ms.\nLes téléphones restent limités à 15 sur le port {_cameraServer.ListeningPort}.",
+                $"Canevas conservé : {width}×{height} à {fps} images/s.\nDurée de transition : 300 ms.\nConnexion caméras mobiles gérée via le routeur et maintenue dans Supabase.",
                 "Configuration automatique",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);

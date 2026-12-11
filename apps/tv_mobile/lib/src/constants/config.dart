@@ -17,10 +17,11 @@ class EeccConfig {
   static const String storagePodcastsBucket = 'podcasts';
   static const String storageDocumentsBucket = 'documents';
 
-  // Maishapay Configuration publique
+  // Maishapay Configuration publique (clé publique uniquement ; la clé secrète reste côté Supabase)
   static const String maishapayPublicKey = String.fromEnvironment(
     'MAISHAPAY_PUBLIC_KEY',
-    defaultValue: 'MP-LIVEPK-DOw\$T0SnM/SekDy32h0M5\$A6Z2H350e.TJSq1HIRT70jndZdocX.v53cSIcxy65\$qD2ThvocUy\$EYn10vD\$3S80\$Mh4SnfByyHSH.Fazv1Dfmc2uy9sjE7VG',
+    defaultValue:
+        r'MP-LIVEPK-Fty0R$voJEFJyR2TDWVpJdnHFa$huLHiWvvezXdVFoHpAuXCi$1vr0w2/2UXVOul1Bve8$1RJmFcbCPYOpt9tfDE1Oo4Rf.I7$rpc52a9s2JoOuwAdM9URY$',
   );
 
   // Liens officiels

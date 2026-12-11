@@ -25,7 +25,12 @@ namespace EeccStudio.Core.Models
         Verse,
         Title,
         Outline,
-        Glass
+        Glass,
+        RoyalGradient,
+        NeonModern,
+        EeccCartouche,
+        InfoRibbon,
+        MinimalClean
     }
 
     public enum GraphicMotion
@@ -35,7 +40,11 @@ namespace EeccStudio.Core.Models
         Fade,
         Slide,
         Type,
-        Pulse
+        Pulse,
+        SlideRight,
+        SlideUp,
+        SoftZoom,
+        CurtainReveal
     }
 
     public enum GraphicShape
@@ -43,7 +52,12 @@ namespace EeccStudio.Core.Models
         Rectangle,
         Rounded,
         Circle,
-        Pill
+        Pill,
+        Chamfer,
+        Parallelogram,
+        LeftTab,
+        AccentCard,
+        Ribbon
     }
 
     public class StudioSource

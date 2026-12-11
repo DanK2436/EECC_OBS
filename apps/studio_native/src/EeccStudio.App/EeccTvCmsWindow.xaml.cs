@@ -24,7 +24,6 @@ namespace EeccStudio
 
         public CameraServer? StudioServer { get; set; }
 
-        // ViewModels avec affichage formaté
         public class PodcastDisplay : PodcastItem
         {
             public string IsPublishedText => IsPublished ? "🟢 Visible sur EECC TV" : "🟡 Masqué (Brouillon)";
@@ -83,6 +82,7 @@ namespace EeccStudio
             GridSermonTexts.ItemsSource = _sermonTexts;
             GridBanners.ItemsSource = _banners;
             GridAlbums.ItemsSource = _albums;
+
             _captionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
             _captionTimer.Tick += async (_, _) =>
             {
@@ -97,7 +97,7 @@ namespace EeccStudio
                 }
                 catch
                 {
-                    // Le texte reste local. La frappe suivante réessaie.
+                    // Le texte local reste affiché en attendant la connexion.
                 }
             };
 
@@ -107,11 +107,7 @@ namespace EeccStudio
                 TxtLiveTitle.Text = server?.ProgramTitle ?? "Culte EECC";
                 TxtLiveSpeaker.Text = server?.Speaker ?? "";
                 _captionReady = true;
-                var host = server?.GetLocalIpAddress();
-                if (string.IsNullOrWhiteSpace(host))
-                    host = "127.0.0.1";
-                var port = server?.ListeningPort ?? server?.Port ?? 8089;
-                TxtLiveUrl.Text = $"http://{host}:{port}/live/stream";
+                TxtLiveUrl.Text = PublicProgramRelay.PlaybackUrl;
                 await LoadAllDataAsync();
             };
         }
@@ -127,31 +123,54 @@ namespace EeccStudio
         {
             var url = TxtLiveUrl.Text.Trim();
             if (url.Length == 0)
-            {
-                TxtLiveResult.Text = "Indiquez l'adresse du flux.";
-                return;
-            }
+                url = PublicProgramRelay.PlaybackUrl;
 
-            StudioServer?.StartStreaming();
-            TxtLiveState.Text = "Publication…";
-            TxtLiveState.Foreground = System.Windows.Media.Brushes.White;
-            var message = await EeccTvCatalog.PublishLiveAsync(url, TxtLiveTitle.Text.Trim(), TxtLiveSpeaker.Text.Trim());
-            TxtLiveResult.Text = message;
-            TxtLiveState.Text = message.Contains("publié", StringComparison.OrdinalIgnoreCase) ? "En direct" : "À vérifier";
-            TxtLiveState.Foreground = message.Contains("publié", StringComparison.OrdinalIgnoreCase)
-                ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE0, 0x32, 0x32))
-                : System.Windows.Media.Brushes.Goldenrod;
-            TxtGlobalStatus.Text = message;
+            try
+            {
+                StudioServer?.StartStreaming();
+                TxtLiveState.Text = "Publication…";
+                TxtLiveState.Foreground = System.Windows.Media.Brushes.White;
+                var localPort = StudioServer?.ListeningPort > 0 ? StudioServer.ListeningPort : (StudioServer?.Port ?? 8089);
+                var message = await EeccTvCatalog.PublishLiveAsync(
+                    url,
+                    TxtLiveTitle.Text.Trim(),
+                    TxtLiveSpeaker.Text.Trim(),
+                    localPort: localPort);
+                TxtLiveResult.Text = message;
+                var ok = message.Contains("publié", StringComparison.OrdinalIgnoreCase);
+                TxtLiveState.Text = ok ? "En direct" : "À vérifier";
+                TxtLiveState.Foreground = ok
+                    ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE0, 0x32, 0x32))
+                    : System.Windows.Media.Brushes.Goldenrod;
+                TxtGlobalStatus.Text = message;
+            }
+            catch (Exception ex)
+            {
+                var msg = NetworkErrorHelper.FormatMessage(ex);
+                TxtLiveResult.Text = msg;
+                TxtGlobalStatus.Text = msg;
+                MessageBox.Show(msg, "Direct EECC TV", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private async void BtnEndLive_Click(object sender, RoutedEventArgs e)
         {
-            StudioServer?.StopStreaming();
-            var message = await EeccTvCatalog.EndLiveAsync() ?? "Le direct est terminé.";
-            TxtLiveResult.Text = message;
-            TxtLiveState.Text = "Hors ligne";
-            TxtLiveState.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x8E, 0x92, 0x97));
-            TxtGlobalStatus.Text = message;
+            try
+            {
+                StudioServer?.StopStreaming();
+                var message = await EeccTvCatalog.EndLiveAsync() ?? "Le direct est terminé.";
+                TxtLiveResult.Text = message;
+                TxtLiveState.Text = "Hors ligne";
+                TxtLiveState.Foreground = new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0x8E, 0x92, 0x97));
+                TxtGlobalStatus.Text = message;
+            }
+            catch (Exception ex)
+            {
+                var msg = NetworkErrorHelper.FormatMessage(ex);
+                TxtLiveResult.Text = msg;
+                TxtGlobalStatus.Text = msg;
+                MessageBox.Show(msg, "Fin du Direct", MessageBoxButton.OK, MessageBoxImage.Warning);
+            }
         }
 
         private async Task LoadAllDataAsync()
@@ -160,7 +179,6 @@ namespace EeccStudio
             {
                 TxtGlobalStatus.Text = "Chargement des contenus depuis Supabase...";
 
-                // Podcasts
                 var pods = await _cmsService.GetPodcastsAsync();
                 _podcasts.Clear();
                 foreach (var p in pods)
@@ -180,7 +198,6 @@ namespace EeccStudio
                 }
                 TxtPodcastCount.Text = $"{_podcasts.Count} épisode(s)";
 
-                // Audio Summaries
                 var audios = await _cmsService.GetAudioSummariesAsync();
                 _audioSummaries.Clear();
                 foreach (var a in audios)
@@ -199,7 +216,6 @@ namespace EeccStudio
                 }
                 TxtAudioSummaryCount.Text = $"{_audioSummaries.Count} capsule(s)";
 
-                // Short Videos
                 var shorts = await _cmsService.GetShortVideosAsync();
                 _shortVideos.Clear();
                 foreach (var v in shorts)
@@ -219,7 +235,6 @@ namespace EeccStudio
                 }
                 TxtShortVideoCount.Text = $"{_shortVideos.Count} clip(s)";
 
-                // Sermon Texts
                 var texts = await _cmsService.GetSermonTextsAsync();
                 _sermonTexts.Clear();
                 foreach (var t in texts)
@@ -239,7 +254,6 @@ namespace EeccStudio
                 }
                 TxtSermonTextCount.Text = $"{_sermonTexts.Count} résumé(s)";
 
-                // Banners
                 var banners = await _cmsService.GetBannersAsync();
                 _banners.Clear();
                 foreach (var b in banners)
@@ -256,7 +270,6 @@ namespace EeccStudio
                 }
                 TxtBannerCount.Text = $"{_banners.Count} affiche(s)";
 
-                // Photo Albums
                 var albums = await _cmsService.GetPhotoAlbumsAsync();
                 _albums.Clear();
                 foreach (var alb in albums)
@@ -273,19 +286,32 @@ namespace EeccStudio
                 }
                 TxtAlbumCount.Text = $"{_albums.Count} album(s)";
 
-                TxtGlobalStatus.Text = _cmsService.UsesCloud
-                    ? "Contenus synchronisés avec Supabase."
-                    : "Les publications de cette page sont écrites dans Supabase.";
+                TxtGlobalStatus.Text = "Contenus synchronisés avec Supabase.";
             }
             catch (Exception ex)
             {
-                TxtGlobalStatus.Text = $"Erreur de chargement: {ex.Message}";
+                var msg = NetworkErrorHelper.FormatMessage(ex);
+                TxtGlobalStatus.Text = msg;
             }
         }
 
-        private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e)
+        private async void BtnRefreshAll_Click(object sender, RoutedEventArgs e) => await LoadAllDataAsync();
+
+        private static string BuildRemotePath(string folder, string localPath)
         {
-            await LoadAllDataAsync();
+            var ext = Path.GetExtension(localPath);
+            var safeName = Path.GetFileNameWithoutExtension(localPath)
+                .Replace(" ", "-")
+                .Replace("'", "");
+            if (string.IsNullOrWhiteSpace(safeName)) safeName = "media";
+            return $"{DateTime.UtcNow:yyyy/MM}/{Guid.NewGuid():N}_{safeName}{ext}";
+        }
+
+        private void HandleActionError(Exception ex, string context)
+        {
+            var msg = NetworkErrorHelper.FormatMessage(ex, context);
+            TxtGlobalStatus.Text = msg;
+            MessageBox.Show(msg, "EECC TV — Publication", MessageBoxButton.OK, MessageBoxImage.Warning);
         }
 
         #region Actions Podcasts
@@ -293,52 +319,70 @@ namespace EeccStudio
         {
             var ofd = new OpenFileDialog
             {
-                Title = "Sélectionner l'enregistrement audio du Culte (MP3 / AAC)",
-                Filter = "Fichiers Audio (*.mp3;*.m4a;*.wav)|*.mp3;*.m4a;*.wav"
+                Title = "Sélectionner l'enregistrement audio du Culte (MP3 / M4A / WAV / OGG)",
+                Filter = "Fichiers Audio (*.mp3;*.m4a;*.aac;*.wav;*.ogg)|*.mp3;*.m4a;*.aac;*.wav;*.ogg"
             };
+            if (ofd.ShowDialog() != true) return;
 
-            if (ofd.ShowDialog() == true)
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouveau Podcast EECC TV",
+                Path.GetFileNameWithoutExtension(ofd.FileName),
+                StudioServer?.Speaker ?? "Pasteur Principal",
+                StudioServer?.Theme ?? "Message du culte");
+            if (meta == null) return;
+
+            try
             {
+                TxtGlobalStatus.Text = "Téléversement du podcast vers Supabase Storage...";
+                var remotePath = BuildRemotePath("podcasts", ofd.FileName);
+                var publicUrl = await _cmsService.UploadMediaFileAsync("podcasts", remotePath, ofd.FileName);
+
                 var newPodcast = new PodcastItem
                 {
-                    Title = $"Culte du {DateTime.Today:dd/MM/yyyy}",
-                    Speaker = "Pasteur Principal",
+                    Title = meta.Title,
+                    Speaker = meta.Speaker,
+                    Theme = meta.Theme,
+                    ScriptureRefs = meta.ScriptureRefs,
                     Date = DateTime.Today,
-                    AudioUrl = $"https://cdn.eecc.tv/podcasts/{Path.GetFileName(ofd.FileName)}",
-                    DurationSeconds = 3600,
+                    AudioUrl = publicUrl,
+                    StoragePath = remotePath,
+                    DurationSeconds = 1800,
                     IsPublished = true
                 };
 
                 await _cmsService.SavePodcastAsync(newPodcast);
                 await LoadAllDataAsync();
-                MessageBox.Show($"Le podcast '{newPodcast.Title}' a été publié pour EECC TV !", "Podcast Publié", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show($"Le podcast '{newPodcast.Title}' a été téléversé et publié sur EECC TV !", "Podcast Publié", MessageBoxButton.OK, MessageBoxImage.Information);
             }
+            catch (Exception ex) { HandleActionError(ex, "Publication podcast"); }
         }
 
         private async void BtnTogglePodcast_Click(object sender, RoutedEventArgs e)
         {
-            if (GridPodcasts.SelectedItem is PodcastDisplay selected)
-            {
-                bool newState = !selected.IsPublished;
-                await _cmsService.TogglePodcastVisibilityAsync(selected.Id, newState);
-                await LoadAllDataAsync();
-            }
-            else
+            if (GridPodcasts.SelectedItem is not PodcastDisplay selected)
             {
                 MessageBox.Show("Veuillez sélectionner un podcast dans la liste.", "Sélection Requise", MessageBoxButton.OK, MessageBoxImage.Warning);
+                return;
             }
+            try
+            {
+                await _cmsService.TogglePodcastVisibilityAsync(selected.Id, !selected.IsPublished);
+                await LoadAllDataAsync();
+            }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité podcast"); }
         }
 
         private async void BtnDeletePodcast_Click(object sender, RoutedEventArgs e)
         {
-            if (GridPodcasts.SelectedItem is PodcastDisplay selected)
+            if (GridPodcasts.SelectedItem is not PodcastDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeletePodcastAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeletePodcastAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression podcast"); }
         }
         #endregion
 
@@ -347,18 +391,33 @@ namespace EeccStudio
         {
             var ofd = new OpenFileDialog
             {
-                Title = "Sélectionner la capsule audio courte (1 à 5 min)",
-                Filter = "Fichiers Audio (*.mp3;*.m4a;*.wav)|*.mp3;*.m4a;*.wav"
+                Title = "Sélectionner la capsule audio courte",
+                Filter = "Fichiers Audio (*.mp3;*.m4a;*.aac;*.wav;*.ogg)|*.mp3;*.m4a;*.aac;*.wav;*.ogg"
             };
+            if (ofd.ShowDialog() != true) return;
 
-            if (ofd.ShowDialog() == true)
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouvelle Capsule Audio",
+                Path.GetFileNameWithoutExtension(ofd.FileName),
+                StudioServer?.Speaker ?? "Pasteur Principal",
+                "Extrait spirituel EECC TV");
+            if (meta == null) return;
+
+            try
             {
+                TxtGlobalStatus.Text = "Téléversement de la capsule audio vers Supabase Storage...";
+                var remotePath = BuildRemotePath("audio-summaries", ofd.FileName);
+                var publicUrl = await _cmsService.UploadMediaFileAsync("audio-summaries", remotePath, ofd.FileName);
+
                 var newAudio = new AudioSummaryItem
                 {
-                    Title = $"Extrait : Message du {DateTime.Today:dd/MM/yyyy}",
-                    Speaker = "Pasteur Principal",
+                    Title = meta.Title,
+                    Speaker = meta.Speaker,
+                    Description = meta.Theme,
                     Date = DateTime.Today,
-                    AudioUrl = $"https://cdn.eecc.tv/audio-summaries/{Path.GetFileName(ofd.FileName)}",
+                    AudioUrl = publicUrl,
+                    StoragePath = remotePath,
                     DurationSeconds = 180,
                     IsPublished = true
                 };
@@ -367,28 +426,30 @@ namespace EeccStudio
                 await LoadAllDataAsync();
                 MessageBox.Show($"La capsule audio '{newAudio.Title}' est en ligne !", "Capsule Publiée", MessageBoxButton.OK, MessageBoxImage.Information);
             }
+            catch (Exception ex) { HandleActionError(ex, "Publication capsule audio"); }
         }
 
         private async void BtnToggleAudioSummary_Click(object sender, RoutedEventArgs e)
         {
-            if (GridAudioSummaries.SelectedItem is AudioSummaryDisplay selected)
+            if (GridAudioSummaries.SelectedItem is not AudioSummaryDisplay selected) return;
+            try
             {
-                bool newState = !selected.IsPublished;
-                await _cmsService.ToggleAudioSummaryVisibilityAsync(selected.Id, newState);
+                await _cmsService.ToggleAudioSummaryVisibilityAsync(selected.Id, !selected.IsPublished);
                 await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité capsule"); }
         }
 
         private async void BtnDeleteAudioSummary_Click(object sender, RoutedEventArgs e)
         {
-            if (GridAudioSummaries.SelectedItem is AudioSummaryDisplay selected)
+            if (GridAudioSummaries.SelectedItem is not AudioSummaryDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement la capsule '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement la capsule '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeleteAudioSummaryAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeleteAudioSummaryAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression capsule"); }
         }
         #endregion
 
@@ -397,17 +458,33 @@ namespace EeccStudio
         {
             var ofd = new OpenFileDialog
             {
-                Title = "Sélectionner la courte vidéo (Short / Reel / Moment fort)",
+                Title = "Sélectionner la courte vidéo (Short / Reel)",
                 Filter = "Fichiers Vidéo (*.mp4;*.webm;*.mov)|*.mp4;*.webm;*.mov"
             };
+            if (ofd.ShowDialog() != true) return;
 
-            if (ofd.ShowDialog() == true)
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouveau Clip / Short Vidéo",
+                Path.GetFileNameWithoutExtension(ofd.FileName),
+                StudioServer?.Speaker ?? "Chorale EECC",
+                "Moment fort du culte");
+            if (meta == null) return;
+
+            try
             {
+                TxtGlobalStatus.Text = "Téléversement de la vidéo vers Supabase Storage...";
+                var remotePath = BuildRemotePath("short-videos", ofd.FileName);
+                var publicUrl = await _cmsService.UploadMediaFileAsync("short-videos", remotePath, ofd.FileName);
+
                 var newVideo = new ShortVideoItem
                 {
-                    Title = $"Clip : Culte du {DateTime.Today:dd/MM/yyyy}",
+                    Title = meta.Title,
+                    Speaker = meta.Speaker,
+                    Description = meta.Theme,
                     Date = DateTime.Today,
-                    VideoUrl = $"https://cdn.eecc.tv/short-videos/{Path.GetFileName(ofd.FileName)}",
+                    VideoUrl = publicUrl,
+                    StoragePath = remotePath,
                     DurationSeconds = 60,
                     AspectRatio = "9:16",
                     IsPublished = true
@@ -417,71 +494,87 @@ namespace EeccStudio
                 await LoadAllDataAsync();
                 MessageBox.Show($"La vidéo courte '{newVideo.Title}' a été publiée sur EECC TV !", "Vidéo Publiée", MessageBoxButton.OK, MessageBoxImage.Information);
             }
+            catch (Exception ex) { HandleActionError(ex, "Publication vidéo"); }
         }
 
         private async void BtnToggleShortVideo_Click(object sender, RoutedEventArgs e)
         {
-            if (GridShortVideos.SelectedItem is ShortVideoDisplay selected)
+            if (GridShortVideos.SelectedItem is not ShortVideoDisplay selected) return;
+            try
             {
-                bool newState = !selected.IsPublished;
-                await _cmsService.ToggleShortVideoVisibilityAsync(selected.Id, newState);
+                await _cmsService.ToggleShortVideoVisibilityAsync(selected.Id, !selected.IsPublished);
                 await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité clip"); }
         }
 
         private async void BtnDeleteShortVideo_Click(object sender, RoutedEventArgs e)
         {
-            if (GridShortVideos.SelectedItem is ShortVideoDisplay selected)
+            if (GridShortVideos.SelectedItem is not ShortVideoDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement le clip '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement le clip '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeleteShortVideoAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeleteShortVideoAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression clip"); }
         }
         #endregion
 
         #region Actions Résumés Textes
         private async void BtnNewSermonText_Click(object sender, RoutedEventArgs e)
         {
-            var newText = new SermonTextItem
-            {
-                Title = $"Résumé de la prédication du {DateTime.Today:dd/MM/yyyy}",
-                Speaker = "Pasteur Principal",
-                Date = DateTime.Today,
-                Theme = "La foi qui triomphe",
-                ScriptureRefs = "Hébreux 11:1-6",
-                Summary = "Points clés du message dominical et applications spirituelles pour la semaine.",
-                KeyPoints = new List<string> { "Comprendre l'épreuve", "Activer la foi", "Vivre dans la paix" },
-                IsPublished = true
-            };
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouveau Résumé de Prédication",
+                $"Résumé du {DateTime.Today:dd/MM/yyyy}",
+                StudioServer?.Speaker ?? "Pasteur Principal",
+                "Points clés du message et versets à méditer.",
+                "Jean 3:16");
+            if (meta == null) return;
 
-            await _cmsService.SaveSermonTextAsync(newText);
-            await LoadAllDataAsync();
-            MessageBox.Show($"Le résumé textuel '{newText.Title}' est disponible sur EECC TV !", "Résumé Publié", MessageBoxButton.OK, MessageBoxImage.Information);
+            try
+            {
+                var newText = new SermonTextItem
+                {
+                    Title = meta.Title,
+                    Speaker = meta.Speaker,
+                    Date = DateTime.Today,
+                    Theme = StudioServer?.Theme ?? "Message EECC",
+                    ScriptureRefs = meta.ScriptureRefs,
+                    Summary = meta.Theme,
+                    KeyPoints = new List<string> { "Méditation de la Parole", "Application pratique" },
+                    IsPublished = true
+                };
+
+                await _cmsService.SaveSermonTextAsync(newText);
+                await LoadAllDataAsync();
+                MessageBox.Show($"Le résumé textuel '{newText.Title}' est disponible sur EECC TV !", "Résumé Publié", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex) { HandleActionError(ex, "Publication résumé"); }
         }
 
         private async void BtnToggleSermonText_Click(object sender, RoutedEventArgs e)
         {
-            if (GridSermonTexts.SelectedItem is SermonTextDisplay selected)
+            if (GridSermonTexts.SelectedItem is not SermonTextDisplay selected) return;
+            try
             {
-                bool newState = !selected.IsPublished;
-                await _cmsService.ToggleSermonTextVisibilityAsync(selected.Id, newState);
+                await _cmsService.ToggleSermonTextVisibilityAsync(selected.Id, !selected.IsPublished);
                 await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité résumé"); }
         }
 
         private async void BtnDeleteSermonText_Click(object sender, RoutedEventArgs e)
         {
-            if (GridSermonTexts.SelectedItem is SermonTextDisplay selected)
+            if (GridSermonTexts.SelectedItem is not SermonTextDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement le résumé '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement le résumé '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeleteSermonTextAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeleteSermonTextAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression résumé"); }
         }
         #endregion
 
@@ -490,17 +583,32 @@ namespace EeccStudio
         {
             var ofd = new OpenFileDialog
             {
-                Title = "Sélectionner l'affiche publicitaire ou le flyer d'événement",
+                Title = "Sélectionner l'affiche ou le flyer d'événement",
                 Filter = "Images (*.jpg;*.jpeg;*.png;*.webp)|*.jpg;*.jpeg;*.png;*.webp"
             };
+            if (ofd.ShowDialog() != true) return;
 
-            if (ofd.ShowDialog() == true)
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouvelle Affiche / Événement",
+                Path.GetFileNameWithoutExtension(ofd.FileName),
+                "EECC",
+                $"Annonce du {DateTime.Today:dd/MM/yyyy}",
+                showScriptureAndTheme: true);
+            if (meta == null) return;
+
+            try
             {
+                TxtGlobalStatus.Text = "Téléversement de l'affiche vers Supabase Storage...";
+                var remotePath = BuildRemotePath("banners", ofd.FileName);
+                var publicUrl = await _cmsService.UploadMediaFileAsync("banners", remotePath, ofd.FileName);
+
                 var newBanner = new BannerItem
                 {
-                    Title = "Événement Spécial EECC",
-                    Subtitle = $"Affichage du {DateTime.Today:dd/MM/yyyy}",
-                    ImageUrl = $"https://cdn.eecc.tv/banners/{Path.GetFileName(ofd.FileName)}",
+                    Title = meta.Title,
+                    Subtitle = meta.Theme,
+                    ImageUrl = publicUrl,
+                    StoragePath = remotePath,
                     StartDate = DateTime.Today,
                     DisplayOrder = _banners.Count + 1,
                     IsPublished = true
@@ -508,48 +616,62 @@ namespace EeccStudio
 
                 await _cmsService.SaveBannerAsync(newBanner);
                 await LoadAllDataAsync();
-                MessageBox.Show($"L'affiche '{newBanner.Title}' a été publiée dans le carrousel d'accueil d'EECC TV !", "Affiche Publiée", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show($"L'affiche '{newBanner.Title}' a été publiée sur EECC TV !", "Affiche Publiée", MessageBoxButton.OK, MessageBoxImage.Information);
             }
+            catch (Exception ex) { HandleActionError(ex, "Publication affiche"); }
         }
 
         private async void BtnToggleBanner_Click(object sender, RoutedEventArgs e)
         {
-            if (GridBanners.SelectedItem is BannerDisplay selected)
+            if (GridBanners.SelectedItem is not BannerDisplay selected) return;
+            try
             {
-                bool newState = !selected.IsPublished;
-                await _cmsService.ToggleBannerVisibilityAsync(selected.Id, newState);
+                await _cmsService.ToggleBannerVisibilityAsync(selected.Id, !selected.IsPublished);
                 await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité affiche"); }
         }
 
         private async void BtnDeleteBanner_Click(object sender, RoutedEventArgs e)
         {
-            if (GridBanners.SelectedItem is BannerDisplay selected)
+            if (GridBanners.SelectedItem is not BannerDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement l'affiche '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement l'affiche '{selected.Title}' ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeleteBannerAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeleteBannerAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression affiche"); }
         }
         #endregion
 
-        #region Actions Galeries Photos (Jusqu'à 200 images)
+        #region Actions Galeries Photos
         private async void BtnNewAlbum_Click(object sender, RoutedEventArgs e)
         {
-            var newAlbum = new PhotoAlbumItem
-            {
-                Title = $"Album Culte du {DateTime.Today:dd/MM/yyyy}",
-                Date = DateTime.Today,
-                Description = "Photos de la célébration dominicale et des moments de communion fraternelle.",
-                PhotoCount = 0,
-                IsPublished = true
-            };
+            var meta = CmsMetadataPrompt.Show(
+                this,
+                "Nouvel Album Photos",
+                $"Album Culte du {DateTime.Today:dd/MM/yyyy}",
+                "EECC Média",
+                "Photos de la célébration dominicale.");
+            if (meta == null) return;
 
-            await _cmsService.SavePhotoAlbumAsync(newAlbum);
-            await LoadAllDataAsync();
-            MessageBox.Show($"L'album '{newAlbum.Title}' a été créé. Vous pouvez maintenant y téléverser jusqu'à 200 photos !", "Album Créé", MessageBoxButton.OK, MessageBoxImage.Information);
+            try
+            {
+                var newAlbum = new PhotoAlbumItem
+                {
+                    Title = meta.Title,
+                    Date = DateTime.Today,
+                    Description = meta.Theme,
+                    PhotoCount = 0,
+                    IsPublished = true
+                };
+
+                await _cmsService.SavePhotoAlbumAsync(newAlbum);
+                await LoadAllDataAsync();
+                MessageBox.Show($"L'album '{newAlbum.Title}' a été créé. Vous pouvez maintenant y téléverser jusqu'à 200 photos !", "Album Créé", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex) { HandleActionError(ex, "Création album"); }
         }
 
         private async void BtnUploadBatchPhotos_Click(object sender, RoutedEventArgs e)
@@ -566,74 +688,68 @@ namespace EeccStudio
                 Filter = "Images (*.jpg;*.jpeg;*.png;*.webp)|*.jpg;*.jpeg;*.png;*.webp",
                 Multiselect = true
             };
+            if (ofd.ShowDialog() != true) return;
 
-            if (ofd.ShowDialog() == true)
+            var files = ofd.FileNames;
+            if (files.Length == 0) return;
+
+            if (files.Length > 200)
+                MessageBox.Show($"Vous avez sélectionné {files.Length} photos. Seules les 200 premières seront téléversées.", "Limite de 200 photos", MessageBoxButton.OK, MessageBoxImage.Information);
+
+            PanelBatchProgress.Visibility = Visibility.Visible;
+            ProgressBatch.Value = 0;
+            TxtBatchStatus.Text = $"Téléversement de {Math.Min(files.Length, 200)} photos en cours...";
+
+            _batchCts = new CancellationTokenSource();
+            var progress = new Progress<BatchUploadProgress>(p =>
             {
-                var files = ofd.FileNames;
-                if (files.Length == 0) return;
+                ProgressBatch.Value = p.OverallPercent;
+                TxtBatchFileName.Text = $"{p.CompletedCount}/{p.TotalCount} ({p.CurrentFileName})";
+            });
 
-                if (files.Length > 200)
-                {
-                    MessageBox.Show($"Vous avez sélectionné {files.Length} photos. Seules les 200 premières seront téléversées.", "Limite de 200 photos", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
+            try
+            {
+                var uploaded = await _batchUploader.UploadAlbumPhotosAsync(selectedAlbum.Id, files, progress, _batchCts.Token);
+                selectedAlbum.PhotoCount += uploaded.Count;
+                await _cmsService.SavePhotoAlbumAsync(selectedAlbum);
+                await LoadAllDataAsync();
 
-                PanelBatchProgress.Visibility = Visibility.Visible;
-                ProgressBatch.Value = 0;
-                TxtBatchStatus.Text = $"Téléversement de {Math.Min(files.Length, 200)} photos en cours...";
-
-                _batchCts = new CancellationTokenSource();
-                var progress = new Progress<BatchUploadProgress>(p =>
-                {
-                    ProgressBatch.Value = p.OverallPercent;
-                    TxtBatchFileName.Text = $"{p.CompletedCount}/{p.TotalCount} ({p.CurrentFileName})";
-                });
-
-                try
-                {
-                    var uploaded = await _batchUploader.UploadAlbumPhotosAsync(selectedAlbum.Id, files, progress, _batchCts.Token);
-                    selectedAlbum.PhotoCount += uploaded.Count;
-                    await _cmsService.SavePhotoAlbumAsync(selectedAlbum);
-                    await LoadAllDataAsync();
-
-                    MessageBox.Show($"Succès ! {uploaded.Count} photos ont été téléversées et publiées dans l'album pour EECC TV.", "Lot Téléversé", MessageBoxButton.OK, MessageBoxImage.Information);
-                }
-                catch (Exception ex)
-                {
-                    MessageBox.Show($"Erreur lors de l'envoi du lot: {ex.Message}", "Erreur Lot", MessageBoxButton.OK, MessageBoxImage.Error);
-                }
-                finally
-                {
-                    PanelBatchProgress.Visibility = Visibility.Collapsed;
-                }
+                MessageBox.Show($"Succès ! {uploaded.Count} photos ont été téléversées et publiées dans l'album pour EECC TV.", "Lot Téléversé", MessageBoxButton.OK, MessageBoxImage.Information);
+            }
+            catch (Exception ex)
+            {
+                HandleActionError(ex, "Envoi des photos");
+            }
+            finally
+            {
+                PanelBatchProgress.Visibility = Visibility.Collapsed;
             }
         }
 
         private async void BtnToggleAlbum_Click(object sender, RoutedEventArgs e)
         {
-            if (GridAlbums.SelectedItem is PhotoAlbumDisplay selected)
+            if (GridAlbums.SelectedItem is not PhotoAlbumDisplay selected) return;
+            try
             {
-                bool newState = !selected.IsPublished;
-                await _cmsService.TogglePhotoAlbumVisibilityAsync(selected.Id, newState);
+                await _cmsService.TogglePhotoAlbumVisibilityAsync(selected.Id, !selected.IsPublished);
                 await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Visibilité album"); }
         }
 
         private async void BtnDeleteAlbum_Click(object sender, RoutedEventArgs e)
         {
-            if (GridAlbums.SelectedItem is PhotoAlbumDisplay selected)
+            if (GridAlbums.SelectedItem is not PhotoAlbumDisplay selected) return;
+            if (MessageBox.Show($"Supprimer définitivement l'album '{selected.Title}' et toutes ses photos ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) != MessageBoxResult.Yes) return;
+            try
             {
-                if (MessageBox.Show($"Supprimer définitivement l'album '{selected.Title}' et toutes ses photos ?", "Confirmation", MessageBoxButton.YesNo, MessageBoxImage.Question) == MessageBoxResult.Yes)
-                {
-                    await _cmsService.DeletePhotoAlbumAsync(selected.Id);
-                    await LoadAllDataAsync();
-                }
+                await _cmsService.DeletePhotoAlbumAsync(selected.Id);
+                await LoadAllDataAsync();
             }
+            catch (Exception ex) { HandleActionError(ex, "Suppression album"); }
         }
         #endregion
 
-        private void BtnClose_Click(object sender, RoutedEventArgs e)
-        {
-            Close();
-        }
+        private void BtnClose_Click(object sender, RoutedEventArgs e) => Close();
     }
 }

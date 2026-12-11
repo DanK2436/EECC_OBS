@@ -6,9 +6,8 @@ import '../models/podcast_model.dart';
 import '../models/bible_model.dart';
 import '../constants/config.dart';
 
-/// Service d'accès aux données cloud Supabase pour EECC TV (Section 4 du Cahier des Charges).
-/// Toutes les données de diffusion (Direct officiel, Replays, Podcasts, Événements)
-/// proviennent exclusivement de la base Supabase et du stockage cloud officiel.
+/// Service d'accès aux données cloud Supabase pour EECC TV.
+/// `studio_live` (id = 1) est l'unique source de vérité de l'état EN DIRECT.
 class EeccDataService {
   static final EeccDataService _instance = EeccDataService._internal();
   factory EeccDataService() => _instance;
@@ -16,8 +15,18 @@ class EeccDataService {
 
   SupabaseClient get _client => Supabase.instance.client;
 
-  /// Récupère le culte actuellement en direct ou le prochain culte programmé depuis Supabase.
+  static bool _isUnreachableLocalUrl(String? url) {
+    if (url == null || url.trim().isEmpty) return true;
+    final lower = url.toLowerCase();
+    return lower.contains('127.0.0.1') || lower.contains('localhost');
+  }
+
+  /// Récupère le culte en direct (`studio_live` uniquement) ou le prochain culte programmé.
   Future<ChurchEvent> getCurrentOrNextEvent() async {
+    String? studioTitle;
+    String? studioSpeaker;
+    String? studioTheme;
+
     try {
       final studio = await _client
           .from('studio_live')
@@ -25,67 +34,66 @@ class EeccDataService {
           .eq('id', 1)
           .maybeSingle();
 
-      if (studio != null && studio['is_live'] == true) {
+      if (studio != null) {
+        studioTitle = studio['title'] as String?;
+        studioSpeaker = studio['speaker'] as String?;
+        studioTheme = studio['theme'] as String?;
         final playback = studio['playback_url'] as String?;
-        if (playback != null && playback.isNotEmpty) {
+
+        // Le téléphone ne passe EN DIRECT que si EECC Studio a activé `is_live == true` avec une URL cloud joignable
+        if (studio['is_live'] == true && !_isUnreachableLocalUrl(playback)) {
           return ChurchEvent(
             id: 'studio-live',
-            title: (studio['title'] as String?)?.isNotEmpty == true
-                ? studio['title'] as String
-                : 'Culte en direct',
-            description: 'Direct publié par EECC Studio.',
+            title: (studioTitle?.isNotEmpty == true) ? studioTitle! : 'Culte en direct',
+            description: 'Direct officiel publié par EECC Studio.',
             startTime: DateTime.tryParse(studio['updated_at'] as String? ?? '') ?? DateTime.now(),
             status: 'live',
             liveStreamUrl: playback,
-            speaker: studio['speaker'] as String?,
-            theme: (studio['theme'] as String?)?.isNotEmpty == true
-                ? studio['theme'] as String
-                : 'Culte en direct',
+            speaker: (studioSpeaker?.isNotEmpty == true) ? studioSpeaker : 'Pasteur Principal',
+            theme: (studioTheme?.isNotEmpty == true) ? studioTheme : 'Culte en direct',
           );
         }
       }
 
-      final liveData = await _client
-          .from('events')
-          .select('id, title, description, start_time, status, live_stream_url, sermons(speaker, theme)')
-          .eq('status', 'live')
-          .order('start_time', ascending: false)
-          .limit(1)
-          .maybeSingle();
-
-      if (liveData != null) {
-        return _mapJsonToChurchEvent(liveData, isExplicitLive: true);
-      }
-
-      // 2. Si aucun direct actif, récupère le prochain culte programmé ('scheduled') ou le plus récent
+      // Hors direct : récupérer le prochain culte programmé SANS jamais forcer status = 'live'
       final upcomingData = await _client
           .from('events')
           .select('id, title, description, start_time, status, live_stream_url, sermons(speaker, theme)')
+          .neq('status', 'live')
           .order('start_time', ascending: false)
           .limit(1)
           .maybeSingle();
 
       if (upcomingData != null) {
-        return _mapJsonToChurchEvent(upcomingData);
+        final mapped = _mapJsonToChurchEvent(upcomingData);
+        return ChurchEvent(
+          id: mapped.id,
+          title: (studioTitle?.isNotEmpty == true) ? studioTitle! : mapped.title,
+          description: mapped.description,
+          startTime: mapped.startTime,
+          status: 'scheduled',
+          liveStreamUrl: null,
+          speaker: (studioSpeaker?.isNotEmpty == true) ? studioSpeaker : mapped.speaker,
+          theme: (studioTheme?.isNotEmpty == true) ? studioTheme : mapped.theme,
+        );
       }
     } catch (e) {
       debugPrint('Erreur lors de la récupération Supabase events: $e');
     }
 
-    // Valeur de repli sécurisée en cas de problème réseau
     return ChurchEvent(
       id: 'default-scheduled-event',
-      title: 'Grand Culte d\'Adoration et d\'Enseignement',
-      description: 'Bienvenue sur EECC TV. Retrouvez ici la diffusion officielle de notre prochain culte.',
+      title: (studioTitle?.isNotEmpty == true) ? studioTitle! : 'Culte EECC',
+      description: 'Bienvenue sur EECC TV. Le direct démarrera dès sa publication par la régie.',
       startTime: DateTime.now().add(const Duration(hours: 2)),
       status: 'scheduled',
       liveStreamUrl: null,
-      speaker: 'Pasteur Principal',
-      theme: 'La Gloire de la Résurrection',
+      speaker: (studioSpeaker?.isNotEmpty == true) ? studioSpeaker : 'Pasteur Principal',
+      theme: (studioTheme?.isNotEmpty == true) ? studioTheme : 'La Gloire de la Résurrection',
     );
   }
 
-  ChurchEvent _mapJsonToChurchEvent(Map<String, dynamic> json, {bool isExplicitLive = false}) {
+  ChurchEvent _mapJsonToChurchEvent(Map<String, dynamic> json) {
     String? speaker;
     String? theme;
 
@@ -99,22 +107,19 @@ class EeccDataService {
       theme = sermons['theme'] as String?;
     }
 
-    final rawStatus = json['status'] as String? ?? 'scheduled';
-    final effectiveStatus = isExplicitLive ? 'live' : rawStatus;
-
     return ChurchEvent(
       id: json['id']?.toString() ?? 'evt-supabase',
       title: json['title'] as String? ?? 'Culte dominical EECC',
-      description: json['description'] as String? ?? 'Diffusion officielle de l\'Église Évangélique les Cohéritiers du Christ',
+      description: json['description'] as String? ??
+          'Diffusion officielle de l\'Église Évangélique les Cohéritiers du Christ',
       startTime: json['start_time'] != null ? DateTime.parse(json['start_time'].toString()) : DateTime.now(),
-      status: effectiveStatus,
-      liveStreamUrl: json['live_stream_url'] as String?,
+      status: 'scheduled',
+      liveStreamUrl: null,
       speaker: speaker ?? 'Pasteur Principal',
       theme: theme ?? 'Culte d\'Adoration et de Louange',
     );
   }
 
-  /// Récupère le catalogue officiel des replays hébergés sur les plateformes tierces depuis Supabase
   Future<List<ReplayItem>> getReplaysCatalog() async {
     try {
       final data = await _client
@@ -122,12 +127,12 @@ class EeccDataService {
           .select('id, event_id, platform, external_id, url, availability_status, created_at, events(title, start_time, sermons(speaker))')
           .order('created_at', ascending: false);
 
-      if (data is List && data.isNotEmpty) {
+      if (data is List) {
         return data.map((item) {
           final map = item as Map<String, dynamic>;
           final event = map['events'] as Map<String, dynamic>?;
           final title = event?['title'] as String? ?? 'Culte de louange et enseignement';
-          
+
           String? speaker;
           final sermons = event?['sermons'];
           if (sermons is List && sermons.isNotEmpty) {
@@ -136,8 +141,8 @@ class EeccDataService {
             speaker = sermons['speaker'] as String?;
           }
 
-          final createdAt = map['created_at'] != null 
-              ? DateTime.parse(map['created_at'].toString()) 
+          final createdAt = map['created_at'] != null
+              ? DateTime.parse(map['created_at'].toString())
               : DateTime.now();
 
           return ReplayItem(
@@ -155,94 +160,84 @@ class EeccDataService {
     } catch (e) {
       debugPrint('Erreur lors de la récupération des replays Supabase: $e');
     }
-
-    // Catalogue officiel de replays vérifiés
-    return [
-      ReplayItem(
-        id: 'rep-yt-1',
-        eventId: 'evt-101',
-        title: 'Culte d\'Actions de Grâce — Victoire en Christ',
-        platform: 'youtube',
-        url: 'https://www.youtube.com',
-        speaker: 'Pasteur Principal',
-        date: DateTime.now().subtract(const Duration(days: 3)),
-        durationText: '1h 45m',
-      ),
-      ReplayItem(
-        id: 'rep-fb-2',
-        eventId: 'evt-102',
-        title: 'Conférence Annuelle : Bâtir sur le Roc',
-        platform: 'facebook',
-        url: 'https://www.facebook.com',
-        speaker: 'Pasteur Invité',
-        date: DateTime.now().subtract(const Duration(days: 7)),
-        durationText: '2h 10m',
-      ),
-    ];
+    return [];
   }
 
-  /// Récupère la liste des podcasts audio hébergés sur Supabase Storage
+  /// Récupère les podcasts publiés depuis `sermons` (écrits par EECC Studio) et `media_assets`
   Future<List<PodcastItem>> getPodcasts() async {
     final storageBaseUrl = '${EeccConfig.supabaseUrl}/storage/v1/object/public';
+    final List<PodcastItem> results = [];
+    final Set<String> seenIds = {};
 
     try {
-      final data = await _client
+      // 1. Podcasts publiés par EECC Studio dans `sermons`
+      final sermonRows = await _client
+          .from('sermons')
+          .select('id, title, speaker, theme, date, podcast_url, podcast_duration_seconds, created_at')
+          .eq('is_published', true)
+          .not('podcast_url', 'is', null)
+          .order('date', ascending: false);
+
+      if (sermonRows is List) {
+        for (final raw in sermonRows) {
+          final map = raw as Map<String, dynamic>;
+          final audioUrl = (map['podcast_url'] as String? ?? '').trim();
+          if (audioUrl.isEmpty) continue;
+          final id = map['id']?.toString() ?? '';
+          if (seenIds.add(id)) {
+            results.add(PodcastItem(
+              id: id,
+              title: map['title'] as String? ?? 'Podcast EECC',
+              speaker: map['speaker'] as String? ?? 'Pasteur Principal',
+              theme: map['theme'] as String? ?? 'Parole de Vie',
+              date: DateTime.tryParse(map['date']?.toString() ?? map['created_at']?.toString() ?? '') ?? DateTime.now(),
+              audioUrl: audioUrl,
+              durationSeconds: (map['podcast_duration_seconds'] as num?)?.toInt() ?? 1800,
+              documentPdfUrl: null,
+            ));
+          }
+        }
+      }
+
+      // 2. Complément éventuel dans `media_assets`
+      final mediaRows = await _client
           .from('media_assets')
           .select('id, title, storage_bucket, storage_path, public_url, duration_seconds, created_at, sermons(title, speaker, theme, date)')
           .eq('type', 'podcast')
           .order('created_at', ascending: false);
 
-      if (data is List && data.isNotEmpty) {
-        return data.map((item) {
+      if (mediaRows is List) {
+        for (final item in mediaRows) {
           final map = item as Map<String, dynamic>;
+          final id = map['id']?.toString() ?? '';
+          if (!seenIds.add(id)) continue;
           final sermon = map['sermons'] as Map<String, dynamic>?;
-          final title = map['title'] as String? ?? sermon?['title'] as String? ?? 'Prédication inspirée';
-          final speaker = sermon?['speaker'] as String? ?? 'Pasteur Principal';
-          final theme = sermon?['theme'] as String? ?? 'Parole de Vie';
           final publicUrl = map['public_url'] as String?;
           final storagePath = map['storage_path'] as String?;
           final bucket = map['storage_bucket'] as String? ?? 'podcasts';
           final audioUrl = publicUrl ?? '$storageBaseUrl/$bucket/$storagePath';
-
-          final createdAt = map['created_at'] != null 
-              ? DateTime.parse(map['created_at'].toString()) 
-              : DateTime.now();
-
-          return PodcastItem(
-            id: map['id']?.toString() ?? '',
-            title: title,
-            speaker: speaker,
-            theme: theme,
-            date: createdAt,
+          results.add(PodcastItem(
+            id: id,
+            title: map['title'] as String? ?? sermon?['title'] as String? ?? 'Prédication inspirée',
+            speaker: sermon?['speaker'] as String? ?? 'Pasteur Principal',
+            theme: sermon?['theme'] as String? ?? 'Parole de Vie',
+            date: DateTime.tryParse(map['created_at']?.toString() ?? '') ?? DateTime.now(),
             audioUrl: audioUrl,
             durationSeconds: (map['duration_seconds'] as int?) ?? 1800,
             documentPdfUrl: null,
-          );
-        }).toList();
+          ));
+        }
       }
     } catch (e) {
       debugPrint('Erreur podcasts Supabase: $e');
     }
 
-    // Repli sécurisé pour tests
-    return [
-      PodcastItem(
-        id: 'pod-1',
-        title: 'Demeurer ferme dans les épreuves',
-        speaker: 'Pasteur Principal',
-        theme: 'Foi et Persévérance',
-        date: DateTime.now().subtract(const Duration(days: 4)),
-        audioUrl: '$storageBaseUrl/podcasts/sermon_foi_perseverance.mp3',
-        durationSeconds: 2420,
-        documentPdfUrl: '$storageBaseUrl/documents/notes_foi_perseverance.pdf',
-      ),
-    ];
+    return results;
   }
 
   final List<void Function(Map<String, dynamic> row)> _captionListeners = [];
   RealtimeChannel? _captionChannel;
 
-  /// Le titre, l'orateur et le thème changent dans EECC TV dès que la régie les écrit.
   void Function() watchLiveCaption(void Function(Map<String, dynamic> row) onRow) {
     _captionListeners.add(onRow);
     _captionChannel ??= _client
@@ -262,7 +257,6 @@ class EeccDataService {
     return () => _captionListeners.remove(onRow);
   }
 
-  /// Récupère les livres bibliques
   Future<List<BibleBook>> getBibleBooks() async {
     return [
       BibleBook(id: 1, code: 'GEN', name: 'Genèse', testament: 'OT', chapterCount: 50),

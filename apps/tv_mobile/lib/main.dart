@@ -3,6 +3,8 @@ import 'package:flutter/services.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'src/constants/colors.dart';
 import 'src/constants/config.dart';
+import 'src/services/auth_service.dart';
+import 'src/views/auth/auth_screen.dart';
 import 'src/views/main_navigation_shell.dart';
 
 void main() async {
@@ -17,7 +19,6 @@ void main() async {
     debugPrint('Supabase offline mode: $e');
   }
 
-  // Barre de statut système transparente et moderne
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(
       statusBarColor: Colors.transparent,
@@ -54,7 +55,65 @@ class EeccTvApp extends StatelessWidget {
           elevation: 0,
         ),
       ),
-      home: const MainNavigationShell(),
+      home: const _AuthGate(),
+    );
+  }
+}
+
+class _AuthGate extends StatefulWidget {
+  const _AuthGate();
+
+  @override
+  State<_AuthGate> createState() => _AuthGateState();
+}
+
+class _AuthGateState extends State<_AuthGate> {
+  final AuthService _auth = AuthService();
+  bool _checking = true;
+  bool _showApp = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _resolveInitialGate();
+  }
+
+  Future<void> _resolveInitialGate() async {
+    final user = _auth.currentUser;
+    final guest = await _auth.isGuestSkipped();
+    bool enterApp = false;
+
+    if (user != null) {
+      // Si l'utilisateur s'est déjà connecté et a validé son OTP initial,
+      // il entre directement sans nouvelle demande de code OTP !
+      enterApp = await _auth.isUserOtpVerified();
+    } else if (guest) {
+      enterApp = true;
+    }
+
+    if (mounted) {
+      setState(() {
+        _showApp = enterApp;
+        _checking = false;
+      });
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (_checking) {
+      return const Scaffold(
+        body: Center(child: CircularProgressIndicator(color: EeccColors.primary)),
+      );
+    }
+
+    if (_showApp) {
+      return const MainNavigationShell();
+    }
+
+    return AuthScreen(
+      onAuthenticated: () => setState(() => _showApp = true),
+      onContinueAsGuest: () => setState(() => _showApp = true),
     );
   }
 }

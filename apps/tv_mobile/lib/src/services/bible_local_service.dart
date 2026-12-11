@@ -3,16 +3,20 @@ import 'package:flutter/services.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 class LocalBibleBook {
-  final String key; // Ex: 'Genesis', 'John'
-  final String frenchName; // Ex: 'Genèse', 'Jean'
+  final String key; // Clé exacte dans LSG.json (Ex: 'Genesis', 'I Samuel', 'Revelation of John')
+  final String frenchName; // Ex: 'Genèse', '1 Samuel', 'Apocalypse'
   final String testament; // 'OT' ou 'NT'
   final int chapterCount;
+  final String voiceId; // 'flora' | 'ketsia' | 'ruth' | 'kanne'
+  final String voiceName; // 'Soeur Flora' | 'Soeur Ketsia' | 'Soeur Ruth' | 'Frère Kanne'
 
   LocalBibleBook({
     required this.key,
     required this.frenchName,
     required this.testament,
     required this.chapterCount,
+    this.voiceId = 'kanne',
+    this.voiceName = 'Frère Kanne',
   });
 }
 
@@ -29,9 +33,33 @@ class BibleLocalService {
   BibleLocalService._internal();
 
   Map<String, dynamic>? _bibleData;
+  Map<String, Map<String, String>> _voiceByBook = {};
   List<LocalBibleBook>? _cachedBooks;
 
-  // Dictionnaire de traduction des 66 livres de la Bible (Anglais -> Français & Testament)
+  // Alias rétro-compatibles (anciennes clés anglaises -> clés exactes de LSG.json)
+  static const Map<String, String> _legacyAliases = {
+    '1 Samuel': 'I Samuel',
+    '2 Samuel': 'II Samuel',
+    '1 Kings': 'I Kings',
+    '2 Kings': 'II Kings',
+    '1 Chronicles': 'I Chronicles',
+    '2 Chronicles': 'II Chronicles',
+    'Song of Songs': 'Song of Solomon',
+    '1 Corinthians': 'I Corinthians',
+    '2 Corinthians': 'II Corinthians',
+    '1 Thessalonians': 'I Thessalonians',
+    '2 Thessalonians': 'II Thessalonians',
+    '1 Timothy': 'I Timothy',
+    '2 Timothy': 'II Timothy',
+    '1 Peter': 'I Peter',
+    '2 Peter': 'II Peter',
+    '1 John': 'I John',
+    '2 John': 'II John',
+    '3 John': 'III John',
+    'Revelation': 'Revelation of John',
+  };
+
+  // Dictionnaire exact des 66 livres aligné 1:1 avec les clés de assets/bible/LSG.json
   static const Map<String, Map<String, String>> _bookMetadata = {
     'Genesis': {'fr': 'Genèse', 'testament': 'OT'},
     'Exodus': {'fr': 'Exode', 'testament': 'OT'},
@@ -41,12 +69,12 @@ class BibleLocalService {
     'Joshua': {'fr': 'Josué', 'testament': 'OT'},
     'Judges': {'fr': 'Juges', 'testament': 'OT'},
     'Ruth': {'fr': 'Ruth', 'testament': 'OT'},
-    '1 Samuel': {'fr': '1 Samuel', 'testament': 'OT'},
-    '2 Samuel': {'fr': '2 Samuel', 'testament': 'OT'},
-    '1 Kings': {'fr': '1 Rois', 'testament': 'OT'},
-    '2 Kings': {'fr': '2 Rois', 'testament': 'OT'},
-    '1 Chronicles': {'fr': '1 Chroniques', 'testament': 'OT'},
-    '2 Chronicles': {'fr': '2 Chroniques', 'testament': 'OT'},
+    'I Samuel': {'fr': '1 Samuel', 'testament': 'OT'},
+    'II Samuel': {'fr': '2 Samuel', 'testament': 'OT'},
+    'I Kings': {'fr': '1 Rois', 'testament': 'OT'},
+    'II Kings': {'fr': '2 Rois', 'testament': 'OT'},
+    'I Chronicles': {'fr': '1 Chroniques', 'testament': 'OT'},
+    'II Chronicles': {'fr': '2 Chroniques', 'testament': 'OT'},
     'Ezra': {'fr': 'Esdras', 'testament': 'OT'},
     'Nehemiah': {'fr': 'Néhémie', 'testament': 'OT'},
     'Esther': {'fr': 'Esther', 'testament': 'OT'},
@@ -54,7 +82,7 @@ class BibleLocalService {
     'Psalms': {'fr': 'Psaumes', 'testament': 'OT'},
     'Proverbs': {'fr': 'Proverbes', 'testament': 'OT'},
     'Ecclesiastes': {'fr': 'Ecclésiaste', 'testament': 'OT'},
-    'Song of Songs': {'fr': 'Cantique des Cantiques', 'testament': 'OT'},
+    'Song of Solomon': {'fr': 'Cantique des Cantiques', 'testament': 'OT'},
     'Isaiah': {'fr': 'Ésaïe', 'testament': 'OT'},
     'Jeremiah': {'fr': 'Jérémie', 'testament': 'OT'},
     'Lamentations': {'fr': 'Lamentations', 'testament': 'OT'},
@@ -78,67 +106,84 @@ class BibleLocalService {
     'John': {'fr': 'Jean', 'testament': 'NT'},
     'Acts': {'fr': 'Actes des Apôtres', 'testament': 'NT'},
     'Romans': {'fr': 'Romains', 'testament': 'NT'},
-    '1 Corinthians': {'fr': '1 Corinthiens', 'testament': 'NT'},
-    '2 Corinthians': {'fr': '2 Corinthiens', 'testament': 'NT'},
+    'I Corinthians': {'fr': '1 Corinthiens', 'testament': 'NT'},
+    'II Corinthians': {'fr': '2 Corinthiens', 'testament': 'NT'},
     'Galatians': {'fr': 'Galates', 'testament': 'NT'},
     'Ephesians': {'fr': 'Éphésiens', 'testament': 'NT'},
     'Philippians': {'fr': 'Philippiens', 'testament': 'NT'},
     'Colossians': {'fr': 'Colossiens', 'testament': 'NT'},
-    '1 Thessalonians': {'fr': '1 Thessaloniciens', 'testament': 'NT'},
-    '2 Thessalonians': {'fr': '2 Thessaloniciens', 'testament': 'NT'},
-    '1 Timothy': {'fr': '1 Timothée', 'testament': 'NT'},
-    '2 Timothy': {'fr': '2 Timothée', 'testament': 'NT'},
+    'I Thessalonians': {'fr': '1 Thessaloniciens', 'testament': 'NT'},
+    'II Thessalonians': {'fr': '2 Thessaloniciens', 'testament': 'NT'},
+    'I Timothy': {'fr': '1 Timothée', 'testament': 'NT'},
+    'II Timothy': {'fr': '2 Timothée', 'testament': 'NT'},
     'Titus': {'fr': 'Tite', 'testament': 'NT'},
     'Philemon': {'fr': 'Philémon', 'testament': 'NT'},
     'Hebrews': {'fr': 'Hébreux', 'testament': 'NT'},
     'James': {'fr': 'Jacques', 'testament': 'NT'},
-    '1 Peter': {'fr': '1 Pierre', 'testament': 'NT'},
-    '2 Peter': {'fr': '2 Pierre', 'testament': 'NT'},
-    '1 John': {'fr': '1 Jean', 'testament': 'NT'},
-    '2 John': {'fr': '2 Jean', 'testament': 'NT'},
-    '3 John': {'fr': '3 Jean', 'testament': 'NT'},
+    'I Peter': {'fr': '1 Pierre', 'testament': 'NT'},
+    'II Peter': {'fr': '2 Pierre', 'testament': 'NT'},
+    'I John': {'fr': '1 Jean', 'testament': 'NT'},
+    'II John': {'fr': '2 Jean', 'testament': 'NT'},
+    'III John': {'fr': '3 Jean', 'testament': 'NT'},
     'Jude': {'fr': 'Jude', 'testament': 'NT'},
-    'Revelation': {'fr': 'Apocalypse', 'testament': 'NT'},
+    'Revelation of John': {'fr': 'Apocalypse', 'testament': 'NT'},
   };
 
-  /// Charge le fichier JSON de la Bible complet en mémoire locale
+  static String normalizeBookKey(String rawKey) => _legacyAliases[rawKey] ?? rawKey;
+
+  /// Charge LSG.json et la carte des 4 voix (12/12/12/30) en mémoire locale
   Future<void> init() async {
-    if (_bibleData != null) return;
-    try {
-      final jsonString = await rootBundle.loadString('assets/bible/LSG.json');
-      _bibleData = jsonDecode(jsonString) as Map<String, dynamic>;
-    } catch (_) {
-      // Fallback si le bundle n'est pas encore rechargé
-      _bibleData = {};
+    if (_bibleData == null) {
+      try {
+        final jsonString = await rootBundle.loadString('assets/bible/LSG.json');
+        _bibleData = jsonDecode(jsonString) as Map<String, dynamic>;
+      } catch (_) {
+        _bibleData = {};
+      }
+    }
+
+    if (_voiceByBook.isEmpty) {
+      try {
+        final mapStr = await rootBundle.loadString('assets/bible/bible_voice_map.json');
+        final decoded = jsonDecode(mapStr) as Map<String, dynamic>;
+        final books = decoded['books'] as List<dynamic>? ?? [];
+        for (final item in books) {
+          final m = item as Map<String, dynamic>;
+          final bKey = m['book_key'] as String? ?? '';
+          if (bKey.isNotEmpty) {
+            _voiceByBook[bKey] = {
+              'voice_id': m['voice_id'] as String? ?? 'kanne',
+              'voice_name': m['voice_name'] as String? ?? 'Frère Kanne',
+            };
+          }
+        }
+      } catch (_) {}
     }
   }
 
   static const String _prefBookKey = 'eecc_bible_last_book';
   static const String _prefChapterKey = 'eecc_bible_last_chapter';
 
-  /// Sauvegarde la position exacte de lecture de la Bible
   Future<void> saveReadingPosition(String bookKey, int chapter) async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      await prefs.setString(_prefBookKey, bookKey);
+      await prefs.setString(_prefBookKey, normalizeBookKey(bookKey));
       await prefs.setInt(_prefChapterKey, chapter);
     } catch (_) {}
   }
 
-  /// Restaure la dernière position de lecture (évite de réinitialiser systématiquement sur Jean)
   Future<Map<String, dynamic>> getLastReadingPosition() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final book = prefs.getString(_prefBookKey);
+      final rawBook = prefs.getString(_prefBookKey);
       final chapter = prefs.getInt(_prefChapterKey);
-      if (book != null && chapter != null) {
-        return {'book': book, 'chapter': chapter};
+      if (rawBook != null && chapter != null) {
+        return {'book': normalizeBookKey(rawBook), 'chapter': chapter};
       }
     } catch (_) {}
     return {'book': 'Genesis', 'chapter': 1};
   }
 
-  /// Retourne la liste complète des 66 livres
   Future<List<LocalBibleBook>> getBooks() async {
     if (_cachedBooks != null) return _cachedBooks!;
     await init();
@@ -149,6 +194,7 @@ class BibleLocalService {
     _bookMetadata.forEach((key, meta) {
       final chaptersObj = booksObj[key] as Map<String, dynamic>?;
       final count = chaptersObj?.keys.length ?? 1;
+      final voice = _voiceByBook[key];
 
       result.add(
         LocalBibleBook(
@@ -156,6 +202,8 @@ class BibleLocalService {
           frenchName: meta['fr'] ?? key,
           testament: meta['testament'] ?? 'OT',
           chapterCount: count,
+          voiceId: voice?['voice_id'] ?? 'kanne',
+          voiceName: voice?['voice_name'] ?? 'Frère Kanne',
         ),
       );
     });
@@ -164,17 +212,16 @@ class BibleLocalService {
     return result;
   }
 
-  /// Récupère l'ensemble des versets d'un chapitre donné
   Future<List<LocalBibleVerse>> getVerses(String bookKey, int chapter) async {
     await init();
+    final canonicalKey = normalizeBookKey(bookKey);
     final booksObj = _bibleData?['books'] as Map<String, dynamic>? ?? {};
-    final bookData = booksObj[bookKey] as Map<String, dynamic>?;
+    final bookData = booksObj[canonicalKey] as Map<String, dynamic>?;
     final chapterData = bookData?[chapter.toString()] as Map<String, dynamic>?;
 
     if (chapterData == null) {
-      // Versets de secours si le chapitre n'est pas encore mappé
       return [
-        LocalBibleVerse(number: 1, text: 'Texte biblique en cours de chargement...'),
+        LocalBibleVerse(number: 1, text: 'Texte biblique indisponible pour ce chapitre.'),
       ];
     }
 
@@ -189,8 +236,7 @@ class BibleLocalService {
     return verses;
   }
 
-  /// Recherche textuelle dans toute la Bible
-  Future<List<Map<String, dynamic>>> search(String query, {int limit = 30}) async {
+  Future<List<Map<String, dynamic>>> search(String query, {int limit = 40}) async {
     if (query.trim().length < 3) return [];
     await init();
 

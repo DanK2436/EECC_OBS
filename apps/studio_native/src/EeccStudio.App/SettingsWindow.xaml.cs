@@ -1,6 +1,8 @@
 using System;
 using System.IO;
+using System.Threading.Tasks;
 using System.Windows;
+using System.Windows.Media;
 using System.Windows.Threading;
 using EeccStudio.Broadcast;
 using EeccStudio.Core.Network;
@@ -17,7 +19,7 @@ namespace EeccStudio
         {
             InitializeComponent();
             _server = server;
-            _captionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(300) };
+            _captionTimer = new DispatcherTimer { Interval = TimeSpan.FromMilliseconds(250) };
             _captionTimer.Tick += async (_, _) =>
             {
                 _captionTimer.Stop();
@@ -29,30 +31,38 @@ namespace EeccStudio
 
         private void LoadSettings()
         {
-            var localIp = _server.GetLocalIpAddress();
-            TxtLanUrl.Text = localIp.Length == 0
-                ? "Aucune adresse IPv4 privée utilisable. Le flux n'est pas annoncé."
-                : $"URL locale : http://{localIp}:{_server.ListeningPort}/live/stream";
+            TxtCloudStreamUrl.Text = $"Relais Cloud : {PublicProgramRelay.PlaybackUrl}";
             TxtChurchName.Text = _server.ChurchName;
             TxtProgramTitle.Text = _server.ProgramTitle;
             TxtSpeaker.Text = _server.Speaker;
             TxtTheme.Text = _server.Theme;
             _ready = true;
 
-            var defaultVideoDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Enregistrements");
+            var defaultVideoDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                "EECC_Enregistrements");
             TxtRecordPath.Text = defaultVideoDir;
         }
 
         private void BtnBrowseRecord_Click(object sender, RoutedEventArgs e)
         {
-            var defaultVideoDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Enregistrements");
+            var defaultVideoDir = Path.Combine(
+                Environment.GetFolderPath(Environment.SpecialFolder.MyVideos),
+                "EECC_Enregistrements");
             Directory.CreateDirectory(defaultVideoDir);
             TxtRecordPath.Text = defaultVideoDir;
-            MessageBox.Show($"Dossier d'enregistrement sélectionné :\n{defaultVideoDir}", "Dossier Vidéo", MessageBoxButton.OK, MessageBoxImage.Information);
+            MessageBox.Show(
+                $"Dossier d'enregistrement sélectionné :\n{defaultVideoDir}",
+                "Dossier Vidéo",
+                MessageBoxButton.OK,
+                MessageBoxImage.Information);
         }
 
         private void ApplySettings()
         {
+            var church = TxtChurchName.Text.Trim();
+            if (!string.IsNullOrEmpty(church))
+                _server.ChurchName = church;
             _server.ProgramTitle = TxtProgramTitle.Text.Trim();
             _server.Speaker = TxtSpeaker.Text.Trim();
             _server.Theme = TxtTheme.Text.Trim();
@@ -62,27 +72,42 @@ namespace EeccStudio
         {
             if (!_ready) return;
             ApplySettings();
+            TxtSyncStatus.Text = "Synchronisation avec EECC TV en cours…";
+            TxtSyncStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xFB, 0xBF, 0x24));
             _captionTimer.Stop();
             _captionTimer.Start();
         }
 
-        private async Task PushCaptionAsync()
+        private async Task<bool> PushCaptionAsync()
         {
             try
             {
                 await EeccTvCatalog.UpdateCaptionAsync(_server.ProgramTitle, _server.Speaker, _server.Theme);
+                TxtSyncStatus.Text = $"Synchronisé en direct avec EECC TV ({DateTime.Now:HH:mm:ss})";
+                TxtSyncStatus.Foreground = new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+                return true;
             }
-            catch
+            catch (Exception ex)
             {
-                // Le texte local reste affiché. Le prochain passage réessaie.
+                TxtSyncStatus.Text = NetworkErrorHelper.IsConnectivityFailure(ex)
+                    ? NetworkErrorHelper.OfflineMessage
+                    : $"Synchro en attente : {ex.Message}";
+                TxtSyncStatus.Foreground = new SolidColorBrush(Color.FromRgb(0xF8, 0x71, 0x71));
+                return false;
             }
         }
 
         private async void BtnApply_Click(object sender, RoutedEventArgs e)
         {
             ApplySettings();
-            await PushCaptionAsync();
-            MessageBox.Show("Paramètres appliqués avec succès !", "EECC Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+            var synced = await PushCaptionAsync();
+            MessageBox.Show(
+                synced
+                    ? "Paramètres appliqués et synchronisés en direct avec EECC TV !"
+                    : $"Paramètres enregistrés localement.\n{NetworkErrorHelper.OfflineMessage}",
+                "EECC Studio",
+                MessageBoxButton.OK,
+                synced ? MessageBoxImage.Information : MessageBoxImage.Warning);
         }
 
         private async void BtnOk_Click(object sender, RoutedEventArgs e)

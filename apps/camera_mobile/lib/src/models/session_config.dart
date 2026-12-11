@@ -16,8 +16,12 @@ class StudioSessionConfig {
   final String path;
   final String codec;
   final int bitrateKbps;
-  final int fps; // Cadence cible pouvant monter jusqu'à 300 FPS pour la haute vitesse
-  final String targetResolution; // Jusqu'à 16K UHD (15360x8640)
+  final int fps;
+  final String targetResolution;
+  final String? routerGateway;
+  final String? sessionCode;
+  final String? supabaseUrl;
+  final String? supabaseAnonKey;
 
   const StudioSessionConfig({
     required this.studioIp,
@@ -29,8 +33,12 @@ class StudioSessionConfig {
     this.path = '/camera/control',
     this.codec = 'h264_webrtc_stream',
     this.bitrateKbps = 25000,
-    this.fps = 300, // Cible sans bride jusqu'à 300 FPS
+    this.fps = 300,
     this.targetResolution = '16K Ultra-HD',
+    this.routerGateway,
+    this.sessionCode,
+    this.supabaseUrl,
+    this.supabaseAnonKey,
   });
 
   String get controlWebSocketUrl => 'ws://$studioIp:$port$path';
@@ -45,25 +53,19 @@ class StudioSessionConfig {
       displayName: 'Caméra Mobile HD',
       expiresAt: payload.expiresAt,
       path: payload.path,
+      routerGateway: payload.routerGateway,
+      sessionCode: payload.sessionCode,
+      supabaseUrl: payload.supabaseUrl,
+      supabaseAnonKey: payload.supabaseAnonKey,
     );
   }
 
   StudioSessionConfig withDisplayName(String name) {
     final trimmed = name.trim();
-    final safe = trimmed.isEmpty ? 'Caméra Mobile HD' : (trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40));
-    return StudioSessionConfig(
-      studioIp: studioIp,
-      port: port,
-      token: token,
-      studioName: studioName,
-      displayName: safe,
-      expiresAt: expiresAt,
-      path: path,
-      codec: codec,
-      bitrateKbps: bitrateKbps,
-      fps: fps,
-      targetResolution: targetResolution,
-    );
+    final safe = trimmed.isEmpty
+        ? 'Caméra Mobile HD'
+        : (trimmed.length <= 40 ? trimmed : trimmed.substring(0, 40));
+    return copyWith(displayName: safe);
   }
 
   StudioSessionConfig copyWith({
@@ -78,6 +80,10 @@ class StudioSessionConfig {
     int? bitrateKbps,
     int? fps,
     String? targetResolution,
+    String? routerGateway,
+    String? sessionCode,
+    String? supabaseUrl,
+    String? supabaseAnonKey,
   }) {
     return StudioSessionConfig(
       studioIp: studioIp ?? this.studioIp,
@@ -91,6 +97,10 @@ class StudioSessionConfig {
       bitrateKbps: bitrateKbps ?? this.bitrateKbps,
       fps: fps ?? this.fps,
       targetResolution: targetResolution ?? this.targetResolution,
+      routerGateway: routerGateway ?? this.routerGateway,
+      sessionCode: sessionCode ?? this.sessionCode,
+      supabaseUrl: supabaseUrl ?? this.supabaseUrl,
+      supabaseAnonKey: supabaseAnonKey ?? this.supabaseAnonKey,
     );
   }
 }

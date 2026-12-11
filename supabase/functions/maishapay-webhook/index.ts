@@ -1,6 +1,6 @@
 // ==============================================================================
 // EECC Ecosystem - Edge Function : maishapay-webhook
-// Réception et validation sécurisée des notifications de paiement (Dons)
+// Réception et validation sécurisée des notifications de paiement Maishapay
 // ==============================================================================
 
 import { serve } from "https://deno.land/std@0.177.0/http/server.ts";
@@ -27,7 +27,6 @@ async function verifyHmacSignature(secret: string, payload: string, signature: s
   }
 }
 
-// Comparaison à temps constant pour éviter les timing attacks.
 function constantTimeEq(a: string, b: string): boolean {
   if (a.length !== b.length) return false;
   let diff = 0;
@@ -65,11 +64,9 @@ serve(async (req) => {
     }
 
     let signatureValid = false;
-    // Tentative HMAC-SHA256 (signature cryptographique Maishapay)
     if (incomingSignature.startsWith("sha256=")) {
       signatureValid = await verifyHmacSignature(webhookSecret, rawBody, incomingSignature.slice(7));
     } else {
-      // Fallback : token simple partagé (comparaison à temps constant)
       signatureValid = constantTimeEq(webhookSecret, incomingSignature);
     }
 
@@ -80,7 +77,14 @@ serve(async (req) => {
       });
     }
 
-    let payload: { reference?: string; transaction_id?: string; status?: string; amount?: number; fee?: number };
+    let payload: {
+      reference?: string;
+      transactionReference?: string;
+      transaction_id?: string;
+      transactionId?: string;
+      status?: string | number;
+      fee?: number;
+    };
     try {
       payload = JSON.parse(rawBody);
     } catch {
@@ -90,7 +94,9 @@ serve(async (req) => {
       });
     }
 
-    const { reference, transaction_id, status, amount, fee } = payload;
+    const reference = payload.reference || payload.transactionReference;
+    const transactionId = payload.transaction_id || payload.transactionId;
+    const rawStatus = String(payload.status || "").toUpperCase();
 
     if (!reference) {
       return new Response(JSON.stringify({ error: "Référence de transaction manquante" }), {
@@ -101,7 +107,6 @@ serve(async (req) => {
 
     const supabaseClient = createClient(supabaseUrl, supabaseServiceKey);
 
-    // Récupérer le don correspondant
     const { data: donation, error: dError } = await supabaseClient
       .from("donations")
       .select("*")
@@ -115,36 +120,30 @@ serve(async (req) => {
       });
     }
 
-    // Normalisation du statut
     let targetStatus = "pending";
-    if (status === "SUCCESS" || status === "COMPLETED" || status === "confirmed") {
+    if (["SUCCESS", "COMPLETED", "CONFIRMED", "PAID", "200"].includes(rawStatus)) {
       targetStatus = "confirmed";
-    } else if (status === "FAILED" || status === "CANCELLED" || status === "declined") {
+    } else if (["FAILED", "CANCELLED", "DECLINED", "ERROR"].includes(rawStatus)) {
       targetStatus = "failed";
     }
 
-    // Idempotence : si le don a déjà le statut visé, ne rien réécrire
     if (donation.status === targetStatus) {
       return new Response(
         JSON.stringify({ received: true, status: targetStatus, idempotent: true }),
-        {
-          status: 200,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        }
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    // Mise à jour de la table donations
     await supabaseClient
       .from("donations")
       .update({
         status: targetStatus,
-        provider_transaction_id: transaction_id || donation.provider_transaction_id,
-        provider_fee: fee !== undefined ? fee : donation.provider_fee,
+        ussd_status: targetStatus === "confirmed" ? "confirmed" : "failed",
+        provider_transaction_id: transactionId || donation.provider_transaction_id,
+        provider_fee: payload.fee !== undefined ? payload.fee : donation.provider_fee,
       })
       .eq("id", donation.id);
 
-    // Journalisation d'audit
     await supabaseClient.rpc("log_audit_event", {
       p_actor_id: donation.donor_id || null,
       p_action: targetStatus === "confirmed" ? "DONATION_CONFIRMED" : "DONATION_FAILED",
@@ -154,9 +153,8 @@ serve(async (req) => {
         reference: donation.reference,
         amount: donation.amount,
         currency: donation.currency,
-        provider_transaction_id: transaction_id,
+        provider_transaction_id: transactionId,
         status: targetStatus,
-        idempotent: false,
       },
     });
 

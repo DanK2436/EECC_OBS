@@ -1,13 +1,30 @@
+import 'dart:async';
 import 'dart:convert';
-import 'dart:io';
-
 import 'package:flutter/material.dart';
-import 'package:url_launcher/url_launcher.dart';
 import 'package:http/http.dart' as http;
-import 'package:http_parser/http_parser.dart';
+import 'package:supabase_flutter/supabase_flutter.dart';
+import 'package:url_launcher/url_launcher.dart';
 
-import '../../constants/config.dart';
 import '../../constants/colors.dart';
+import '../../constants/config.dart';
+
+class _AggregatorSpec {
+  final String id;
+  final String label;
+  final String subtitle;
+  final bool isCard;
+  final Color brandColor;
+  final String badgeText;
+
+  const _AggregatorSpec({
+    required this.id,
+    required this.label,
+    required this.subtitle,
+    required this.isCard,
+    required this.brandColor,
+    required this.badgeText,
+  });
+}
 
 class DonationModal extends StatefulWidget {
   const DonationModal({super.key});
@@ -26,29 +43,119 @@ class DonationModal extends StatefulWidget {
 }
 
 class _DonationModalState extends State<DonationModal> {
+  static const Map<String, Map<String, dynamic>> _currencies = {
+    'USD': {
+      'symbol': r'$',
+      'label': r'$ USD',
+      'amounts': [5.0, 10.0, 20.0, 50.0, 100.0],
+    },
+    'GBP': {
+      'symbol': '£',
+      'label': '£ GBP',
+      'amounts': [5.0, 10.0, 20.0, 50.0, 100.0],
+    },
+    'FCFA': {
+      'symbol': 'FCFA',
+      'label': 'FCFA',
+      'amounts': [2000.0, 5000.0, 10000.0, 25000.0, 50000.0],
+    },
+    'FC': {
+      'symbol': 'FC',
+      'label': 'FC (CDF)',
+      'amounts': [5000.0, 10000.0, 25000.0, 50000.0, 100000.0],
+    },
+  };
+
+  static const List<_AggregatorSpec> _aggregators = [
+    _AggregatorSpec(
+      id: 'M-Pesa',
+      label: 'M-Pesa',
+      subtitle: 'Push USSD Vodacom',
+      isCard: false,
+      brandColor: Color(0xFFE60000),
+      badgeText: 'M',
+    ),
+    _AggregatorSpec(
+      id: 'Airtel Money',
+      label: 'Airtel Money',
+      subtitle: 'Push USSD Airtel',
+      isCard: false,
+      brandColor: Color(0xFFDC2626),
+      badgeText: 'A',
+    ),
+    _AggregatorSpec(
+      id: 'Orange Money',
+      label: 'Orange Money',
+      subtitle: 'Push USSD Orange',
+      isCard: false,
+      brandColor: Color(0xFFFF7900),
+      badgeText: 'O',
+    ),
+    _AggregatorSpec(
+      id: 'Afrimoney',
+      label: 'Afrimoney',
+      subtitle: 'Push USSD Africell',
+      isCard: false,
+      brandColor: Color(0xFF7C3AED),
+      badgeText: 'Af',
+    ),
+    _AggregatorSpec(
+      id: 'Visa / Mastercard',
+      label: 'Carte Bancaire',
+      subtitle: 'Page sécurisée Visa / MC',
+      isCard: true,
+      brandColor: Color(0xFF1D4ED8),
+      badgeText: 'CB',
+    ),
+  ];
+
+  String _selectedCurrency = 'USD';
   double _selectedAmount = 10.0;
-  String _selectedMethod = 'Mobile Money (Airtel, M-Pesa, Orange)';
+  _AggregatorSpec _selectedAggregator = _aggregators.first;
+
   final TextEditingController _customAmountController = TextEditingController();
   final TextEditingController _phoneController = TextEditingController();
   final TextEditingController _donorNameController = TextEditingController();
   final TextEditingController _donorEmailController = TextEditingController();
 
-  final List<double> _predefinedAmounts = [5.0, 10.0, 20.0, 50.0, 100.0];
-
-  // État du don
+  bool _isProcessing = false;
+  bool _ussdWaiting = false;
   String? _donationReference;
   String? _donationStatus;
-  bool _isProcessing = false;
   String? _errorMessage;
+  Timer? _pollTimer;
+
+  @override
+  void initState() {
+    super.initState();
+    final user = Supabase.instance.client.auth.currentUser;
+    if (user != null) {
+      _donorEmailController.text = user.email ?? '';
+      _donorNameController.text = user.userMetadata?['display_name']?.toString() ?? '';
+    }
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    _customAmountController.dispose();
+    _phoneController.dispose();
+    _donorNameController.dispose();
+    _donorEmailController.dispose();
+    super.dispose();
+  }
+
+  String get _currencySymbol => _currencies[_selectedCurrency]!['symbol'] as String;
+  List<double> get _predefinedAmounts => _currencies[_selectedCurrency]!['amounts'] as List<double>;
 
   @override
   Widget build(BuildContext context) {
     return Container(
       padding: EdgeInsets.only(
-        top: 20,
+        top: 16,
         left: 20,
         right: 20,
-        bottom: MediaQuery.of(context).viewInsets.bottom + 25,
+        bottom: MediaQuery.of(context).viewInsets.bottom + 24,
       ),
       decoration: const BoxDecoration(
         color: EeccColors.surface,
@@ -63,7 +170,7 @@ class _DonationModalState extends State<DonationModal> {
               child: Container(
                 width: 40,
                 height: 4,
-                margin: const EdgeInsets.only(bottom: 20),
+                margin: const EdgeInsets.only(bottom: 16),
                 decoration: BoxDecoration(
                   color: EeccColors.border,
                   borderRadius: BorderRadius.circular(2),
@@ -86,150 +193,283 @@ class _DonationModalState extends State<DonationModal> {
                   children: [
                     Text(
                       'Soutenir l\'œuvre EECC',
-                      style: TextStyle(
-                        fontSize: 18,
-                        fontWeight: FontWeight.bold,
-                        color: EeccColors.textMain,
-                      ),
+                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: EeccColors.textMain),
                     ),
                     Text(
-                      'Don sécurisé via Maishapay',
-                      style: TextStyle(fontSize: 13, color: EeccColors.textSecondary),
+                      'Paiement sécurisé Maishapay (USSD & Carte)',
+                      style: TextStyle(fontSize: 12, color: EeccColors.textSecondary),
                     ),
                   ],
                 ),
               ],
             ),
-            const SizedBox(height: 20),
-            const Text(
-              'Choisissez un montant (USD) :',
-              style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain),
-            ),
-            const SizedBox(height: 10),
-            Wrap(
-              spacing: 8,
-              children: _predefinedAmounts.map((amount) {
-                final isSelected = _selectedAmount == amount;
-                return ChoiceChip(
-                  label: Text('${amount.toInt()} \$'),
-                  selected: isSelected,
-                  selectedColor: EeccColors.primary,
-                  labelStyle: TextStyle(
-                    color: isSelected ? Colors.white : EeccColors.textMain,
-                    fontWeight: FontWeight.bold,
-                  ),
-                  onSelected: (selected) {
-                    if (selected) {
-                      setState(() {
-                        _selectedAmount = amount;
-                        _customAmountController.clear();
-                      });
-                    }
-                  },
-                );
-              }).toList(),
-            ),
-            const SizedBox(height: 15),
-            TextField(
-              controller: _customAmountController,
-              keyboardType: const TextInputType.numberWithOptions(decimal: true),
-              decoration: InputDecoration(
-                labelText: 'Ou montant personnalisé (\$ USD)',
-                prefixIcon: const Icon(Icons.attach_money_rounded),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              onChanged: (val) {
-                final parsed = double.tryParse(val);
-                if (parsed != null && parsed > 0) {
-                  setState(() => _selectedAmount = parsed);
-                }
-              },
-            ),
-            const SizedBox(height: 15),
-            const Text(
-              'Mode de paiement :',
-              style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain),
-            ),
-            const SizedBox(height: 8),
-            DropdownButtonFormField<String>(
-              value: _selectedMethod,
-              decoration: InputDecoration(
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-              items: const [
-                DropdownMenuItem(
-                  value: 'Mobile Money (Airtel, M-Pesa, Orange)',
-                  child: Text('Mobile Money (RDC)'),
-                ),
-                DropdownMenuItem(
-                  value: 'Carte bancaire (Visa / Mastercard)',
-                  child: Text('Carte bancaire (Internationale)'),
-                ),
-              ],
-              onChanged: (val) {
-                if (val != null) setState(() => _selectedMethod = val);
-              },
-            ),
-            const SizedBox(height: 15),
-            TextField(
-              controller: _phoneController,
-              keyboardType: TextInputType.phone,
-              decoration: InputDecoration(
-                labelText: 'Numéro de téléphone (+243...)',
-                prefixIcon: const Icon(Icons.phone_iphone_rounded),
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 15),
-            TextField(
-              controller: _donorNameController,
-              decoration: InputDecoration(
-                labelText: 'Nom complet (pour le reçu)',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 15),
-            TextField(
-              controller: _donorEmailController,
-              decoration: InputDecoration(
-                labelText: 'E-mail (pour le reçu électronique)',
-                border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
-              ),
-            ),
-            const SizedBox(height: 25),
-            _isProcessing
-                ? const Padding(
-                    padding: EdgeInsets.all(16),
-                    child: CircularProgressIndicator(
-                      color: EeccColors.primary,
+            const SizedBox(height: 18),
+
+            if (_ussdWaiting) ...[
+              _buildUssdConfirmationCard(),
+            ] else ...[
+              // 1. Choix de la Devise ($, £, FCFA, FC)
+              const Text('Devise :', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              const SizedBox(height: 8),
+              Row(
+                children: _currencies.entries.map((entry) {
+                  final active = _selectedCurrency == entry.key;
+                  return Expanded(
+                    child: Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: ChoiceChip(
+                        label: Center(child: Text(entry.value['label'] as String, style: const TextStyle(fontSize: 12))),
+                        selected: active,
+                        selectedColor: EeccColors.primary,
+                        labelStyle: TextStyle(
+                          color: active ? Colors.white : EeccColors.textMain,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        onSelected: (sel) {
+                          if (!sel) return;
+                          setState(() {
+                            _selectedCurrency = entry.key;
+                            _selectedAmount = (_currencies[entry.key]!['amounts'] as List<double>)[1];
+                            _customAmountController.clear();
+                          });
+                        },
+                      ),
                     ),
-                  )
-                : SizedBox(
-                    width: double.infinity,
-                    height: 50,
-                    child: ElevatedButton(
-                      style: ElevatedButton.styleFrom(
-                        backgroundColor: EeccColors.primary,
-                        shape: RoundedRectangleBorder(
-                          borderRadius: BorderRadius.circular(12),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+
+              // 2. Montants prédéfinis
+              Text('Choisissez un montant ($_selectedCurrency) :', style: const TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 6,
+                children: _predefinedAmounts.map((amount) {
+                  final isSelected = _selectedAmount == amount;
+                  return ChoiceChip(
+                    label: Text('${amount.toInt()} $_currencySymbol'),
+                    selected: isSelected,
+                    selectedColor: EeccColors.primary,
+                    labelStyle: TextStyle(
+                      color: isSelected ? Colors.white : EeccColors.textMain,
+                      fontWeight: FontWeight.bold,
+                    ),
+                    onSelected: (selected) {
+                      if (selected) {
+                        setState(() {
+                          _selectedAmount = amount;
+                          _customAmountController.clear();
+                        });
+                      }
+                    },
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 12),
+
+              TextField(
+                controller: _customAmountController,
+                keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                decoration: InputDecoration(
+                  labelText: 'Ou montant personnalisé ($_currencySymbol)',
+                  prefixIcon: const Icon(Icons.payments_outlined),
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+                onChanged: (val) {
+                  final parsed = double.tryParse(val.replaceAll(',', '.'));
+                  if (parsed != null && parsed > 0) {
+                    setState(() => _selectedAmount = parsed);
+                  }
+                },
+              ),
+              const SizedBox(height: 16),
+
+              // 3. Agrégateurs avec logos
+              const Text('Choisissez votre agrégateur / mode de paiement :', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: _aggregators.map((agg) {
+                  final selected = _selectedAggregator.id == agg.id;
+                  return InkWell(
+                    borderRadius: BorderRadius.circular(12),
+                    onTap: () => setState(() => _selectedAggregator = agg),
+                    child: Container(
+                      width: (MediaQuery.of(context).size.width - 56) / 2,
+                      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 10),
+                      decoration: BoxDecoration(
+                        color: selected ? agg.brandColor.withOpacity(0.1) : EeccColors.background,
+                        borderRadius: BorderRadius.circular(12),
+                        border: Border.all(
+                          color: selected ? agg.brandColor : EeccColors.border,
+                          width: selected ? 2 : 1,
                         ),
                       ),
-                      onPressed: () => _processDonation(context),
-                      child: Text(
-                        'Faire un don de ${_selectedAmount.toStringAsFixed(0)} \$',
-                        style: const TextStyle(
-                            fontSize: 16, fontWeight: FontWeight.bold, color: Colors.white),
+                      child: Row(
+                        children: [
+                          Container(
+                            width: 34,
+                            height: 34,
+                            decoration: BoxDecoration(
+                              color: agg.brandColor,
+                              borderRadius: BorderRadius.circular(8),
+                            ),
+                            alignment: Alignment.center,
+                            child: agg.isCard
+                                ? const Icon(Icons.credit_card_rounded, color: Colors.white, size: 19)
+                                : Text(
+                                    agg.badgeText,
+                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13),
+                                  ),
+                          ),
+                          const SizedBox(width: 8),
+                          Expanded(
+                            child: Column(
+                              crossAxisAlignment: CrossAxisAlignment.start,
+                              children: [
+                                Text(agg.label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
+                                Text(agg.subtitle, style: const TextStyle(fontSize: 10, color: EeccColors.textSecondary), overflow: TextOverflow.ellipsis),
+                              ],
+                            ),
+                          ),
+                        ],
                       ),
                     ),
+                  );
+                }).toList(),
+              ),
+              const SizedBox(height: 14),
+
+              if (!_selectedAggregator.isCard) ...[
+                TextField(
+                  controller: _phoneController,
+                  keyboardType: TextInputType.phone,
+                  decoration: InputDecoration(
+                    labelText: 'Numéro ${_selectedAggregator.label} (+243...)',
+                    prefixIcon: const Icon(Icons.phone_iphone_rounded),
+                    border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
                   ),
-            const SizedBox(height: 30),
+                ),
+                const SizedBox(height: 12),
+              ],
+
+              TextField(
+                controller: _donorNameController,
+                decoration: InputDecoration(
+                  labelText: 'Nom complet (pour le reçu)',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+              const SizedBox(height: 12),
+              TextField(
+                controller: _donorEmailController,
+                decoration: InputDecoration(
+                  labelText: 'E-mail (optionnel)',
+                  border: OutlineInputBorder(borderRadius: BorderRadius.circular(12)),
+                ),
+              ),
+
+              if (_errorMessage != null) ...[
+                const SizedBox(height: 12),
+                Container(
+                  padding: const EdgeInsets.all(10),
+                  decoration: BoxDecoration(
+                    color: EeccColors.danger.withOpacity(0.1),
+                    borderRadius: BorderRadius.circular(8),
+                  ),
+                  child: Text(_errorMessage!, style: const TextStyle(color: EeccColors.danger, fontSize: 12, fontWeight: FontWeight.w600)),
+                ),
+              ],
+
+              const SizedBox(height: 18),
+              _isProcessing
+                  ? const Center(child: Padding(padding: EdgeInsets.all(12), child: CircularProgressIndicator(color: EeccColors.primary)))
+                  : SizedBox(
+                      width: double.infinity,
+                      height: 50,
+                      child: ElevatedButton(
+                        style: ElevatedButton.styleFrom(
+                          backgroundColor: EeccColors.primary,
+                          shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+                        ),
+                        onPressed: _processDonation,
+                        child: Text(
+                          _selectedAggregator.isCard
+                              ? 'Payer ${_selectedAmount.toStringAsFixed(0)} $_currencySymbol par Carte'
+                              : 'Envoyer Push USSD (${_selectedAmount.toStringAsFixed(0)} $_currencySymbol)',
+                          style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
+                        ),
+                      ),
+                    ),
+            ],
           ],
         ),
       ),
     );
   }
 
-  Future<void> _processDonation(BuildContext context) async {
+  Widget _buildUssdConfirmationCard() {
+    final confirmed = _donationStatus == 'confirmed';
+    final failed = _donationStatus == 'failed';
+
+    return Container(
+      padding: const EdgeInsets.all(18),
+      decoration: BoxDecoration(
+        color: EeccColors.background,
+        borderRadius: BorderRadius.circular(16),
+        border: Border.all(color: EeccColors.border),
+      ),
+      child: Column(
+        children: [
+          Icon(
+            confirmed ? Icons.check_circle_rounded : (failed ? Icons.error_outline : Icons.phonelink_ring_rounded),
+            size: 52,
+            color: confirmed ? Colors.green : (failed ? EeccColors.danger : EeccColors.primary),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            confirmed
+                ? 'Don confirmé avec succès !'
+                : (failed ? 'Paiement annulé ou refusé' : 'Notification Push USSD envoyée'),
+            style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 16),
+          ),
+          const SizedBox(height: 8),
+          Text(
+            confirmed
+                ? 'Merci pour votre générosité. Référence : $_donationReference'
+                : 'Validez la demande Maishapay (${_selectedAggregator.label}) sur votre téléphone (${_phoneController.text}) avec votre code secret Mobile Money.',
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 13, color: EeccColors.textSecondary, height: 1.4),
+          ),
+          const SizedBox(height: 16),
+          if (!confirmed && !failed) const LinearProgressIndicator(color: EeccColors.primary),
+          const SizedBox(height: 14),
+          Row(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              TextButton(
+                onPressed: () {
+                  _pollTimer?.cancel();
+                  setState(() => _ussdWaiting = false);
+                },
+                child: const Text('Modifier'),
+              ),
+              const SizedBox(width: 12),
+              ElevatedButton(
+                onPressed: () => Navigator.of(context).pop(),
+                child: Text(confirmed ? 'Terminer' : 'Fermer'),
+              ),
+            ],
+          ),
+        ],
+      ),
+    );
+  }
+
+  Future<void> _processDonation() async {
     setState(() {
       _isProcessing = true;
       _errorMessage = null;
@@ -239,7 +479,6 @@ class _DonationModalState extends State<DonationModal> {
     final phone = _phoneController.text.trim();
     final donorName = _donorNameController.text.trim();
     final donorEmail = _donorEmailController.text.trim();
-    final method = _selectedMethod;
 
     if (amount <= 0) {
       setState(() {
@@ -249,98 +488,98 @@ class _DonationModalState extends State<DonationModal> {
       return;
     }
 
-    if (method == 'Mobile Money (Airtel, M-Pesa, Orange)' && phone.isEmpty) {
+    if (!_selectedAggregator.isCard && phone.length < 6) {
       setState(() {
         _isProcessing = false;
-        _errorMessage = 'Veuillez entrer votre numéro de téléphone.';
+        _errorMessage = 'Veuillez saisir votre numéro ${_selectedAggregator.label}.';
       });
       return;
     }
 
-    // 1. Appel au backend pour créer l'intention de don
     try {
+      final session = Supabase.instance.client.auth.currentSession;
+      final token = session?.accessToken ?? EeccConfig.supabaseAnonKey;
+
       final uri = Uri.parse('${EeccConfig.supabaseUrl}/functions/v1/create-donation-intent');
       final response = await http.post(
         uri,
         headers: {
           'Content-Type': 'application/json',
           'apikey': EeccConfig.supabaseAnonKey,
-          'Authorization': 'Bearer ${EeccConfig.supabaseAnonKey}',
+          'Authorization': 'Bearer $token',
         },
         body: jsonEncode({
-          'amount': _selectedAmount,
-          'currency': 'USD',
+          'amount': amount,
+          'currency': _selectedCurrency,
           'donor_name': donorName.isNotEmpty ? donorName : null,
           'donor_email': donorEmail.isNotEmpty ? donorEmail : null,
           'donor_phone': phone.isNotEmpty ? phone : null,
-          'method': method,
+          'method': _selectedAggregator.isCard ? 'card' : 'mobile_money',
+          'payment_channel': _selectedAggregator.id,
         }),
       );
 
-      if (response.statusCode != 200) {
-        final errorBody = response.body;
-        throw Exception('Erreur backend: ${response.statusCode} - $errorBody');
+      final data = jsonDecode(response.body) as Map<String, dynamic>;
+      if (response.statusCode != 200 || data['success'] != true) {
+        throw Exception(data['error'] ?? 'Erreur Maishapay');
       }
 
-      final data = jsonDecode(response.body);
-
-      if (!data['success']) {
-        throw Exception(data['error'] ?? 'Erreur inconnue du backend');
-      }
-
-      final donation = data['donation'];
-      _donationReference = donation['reference'];
-      _donationStatus = donation['status'];
-
-      // 2. Rediriger vers le checkout Maishapay
+      final donation = data['donation'] as Map<String, dynamic>;
+      _donationReference = donation['reference']?.toString();
+      _donationStatus = donation['status']?.toString() ?? 'pending';
       final checkoutUrl = data['checkout_url'] as String?;
-      if (checkoutUrl != null && checkoutUrl.isNotEmpty) {
-        final paymentUri = Uri.parse(checkoutUrl);
-        if (await canLaunchUrl(paymentUri)) {
-          // On ouvre dans une vue externe; on passe aussi les infos utiles
-          // Note: pour un usage réel, il faudrait passer par un navigateur WebView
-          // ou stocker le reference côté client et laisser Maishapay y accéder.
-          // Ici on redirige car c'est le pattern le plus simple.
-          if (!mounted) return;
-          Navigator.of(context).pop(); // fermer le modal
-          if (!await launchUrl(paymentUri, mode: LaunchMode.externalApplication)) {
-            if (!mounted) return;
-            // fallback vers le site de l'église
-            if (!mounted) return;
-            // ignore: use_build_context_safely
-            // ignore: avoid_print
-            print('Impossible d\'ouvrir le lien de paiement, redirection vers le site');
-          }
-        }
-      } else {
-        throw Exception('URL de checkout introuvable');
-      }
-    } catch (e) {
-      // 3. En cas d'erreur, fallback : construire manuellement l'URL Maishapay
-      // (pour ne pas bloquer l'utilisateur si le backend ne répond pas)
-      if (!mounted) return;
-      final amountFmt = _selectedAmount.toStringAsFixed(0);
-      final paymentUrl = Uri.parse(
-        'https://maishapay.online/api/checkout?amount=$amountFmt&currency=USD&phone=${Uri.encodeComponent(_phoneController.text.trim())}&merchant_key=${Uri.encodeComponent(EeccConfig.maishapayPublicKey)}'
-      );
-      try {
-        if (await launchUrl(paymentUrl, mode: LaunchMode.externalApplication)) {
-          // fermer le modal
-          if (!mounted) return;
-          Navigator.of(context).pop();
-        }
-      } catch (_) {
-        if (!mounted) return;
+      final ussdPushSent = data['ussd_push_sent'] == true;
+
+      if (!_selectedAggregator.isCard && (ussdPushSent || checkoutUrl == null)) {
         setState(() {
           _isProcessing = false;
-          _errorMessage =
-              'Impossible d\'ouvrir le paiement. Veuillez réessayer ou contactez l\'administrateur.';
+          _ussdWaiting = true;
+        });
+        _startStatusPolling();
+        return;
+      }
+
+      if (checkoutUrl != null && checkoutUrl.isNotEmpty) {
+        final paymentUri = Uri.parse(checkoutUrl);
+        if (await launchUrl(paymentUri, mode: LaunchMode.externalApplication)) {
+          if (mounted) Navigator.of(context).pop();
+          return;
+        }
+      }
+
+      setState(() {
+        _isProcessing = false;
+        _ussdWaiting = true;
+      });
+      _startStatusPolling();
+    } catch (e) {
+      if (mounted) {
+        setState(() {
+          _isProcessing = false;
+          _errorMessage = 'Impossible d\'initier le don. Vérifiez votre connexion Internet.';
         });
       }
-    } finally {
-      if (mounted) {
-        setState(() => _isProcessing = false);
-      }
     }
+  }
+
+  void _startStatusPolling() {
+    _pollTimer?.cancel();
+    if (_donationReference == null) return;
+    _pollTimer = Timer.periodic(const Duration(seconds: 4), (_) async {
+      try {
+        final row = await Supabase.instance.client
+            .from('donations')
+            .select('status')
+            .eq('reference', _donationReference!)
+            .maybeSingle();
+        final st = row?['status']?.toString();
+        if (st != null && st != _donationStatus && mounted) {
+          setState(() => _donationStatus = st);
+          if (st == 'confirmed' || st == 'failed') {
+            _pollTimer?.cancel();
+          }
+        }
+      } catch (_) {}
+    });
   }
 }

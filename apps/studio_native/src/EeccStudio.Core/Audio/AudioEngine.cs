@@ -83,6 +83,20 @@ namespace EeccStudio.Core.Audio
             return _dspChains.GetOrAdd(channelId, _ => new DspChain());
         }
 
+        public bool RemoveChannel(string id)
+        {
+            if (string.Equals(id, "master", StringComparison.OrdinalIgnoreCase))
+                return false;
+            lock (_lock)
+            {
+                var idx = _channels.FindIndex(c => c.Id == id);
+                if (idx < 0) return false;
+                _channels.RemoveAt(idx);
+                _dspChains.TryRemove(id, out _);
+                return true;
+            }
+        }
+
         public void SetChannelDelay(string channelId, int delayMs)
         {
             var dsp = GetOrCreateDsp(channelId);

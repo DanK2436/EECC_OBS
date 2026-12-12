@@ -79,6 +79,7 @@ serve(async (req) => {
     const brevoApiKey = Deno.env.get("BREVO_API_KEY");
     const envSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL");
     const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Sécurité EECC";
+    const DEFAULT_VERIFIED_SENDER = "noreply@eecc-eglise.org";
 
     if (!brevoApiKey) {
       throw new Error("BREVO_API_KEY non configurée sur le serveur Supabase.");
@@ -112,14 +113,8 @@ serve(async (req) => {
       .eq("id", 1)
       .maybeSingle();
 
-    // L'adresse d'expéditeur provient uniquement de la base Supabase ou des secrets serveur
-    const senderEmail = (settings?.sender_email || envSenderEmail || "").trim();
-    if (!senderEmail) {
-      return new Response(
-        JSON.stringify({ error: "Adresse e-mail d'expédition OTP non configurée dans Supabase." }),
-        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
-      );
-    }
+    // L'adresse d'expéditeur est définie directement côté Supabase (secret ou défaut vérifié)
+    const senderEmail = (envSenderEmail || settings?.sender_email || DEFAULT_VERIFIED_SENDER).trim();
 
     const validityMinutes = settings?.otp_validity_minutes || 10;
     const otp = generateSecure5CharOtp();

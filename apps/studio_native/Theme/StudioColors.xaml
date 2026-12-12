@@ -41,8 +41,10 @@
     <Color x:Key="ObsRecordActiveKey">#E03232</Color>
     <SolidColorBrush x:Key="ObsRecordActive" Color="{StaticResource ObsRecordActiveKey}" />
 
-    <Color x:Key="ObsAccentBlueKey">#2C7BFE</Color>
+    <Color x:Key="ObsAccentBlueKey">#2089E6</Color>
     <SolidColorBrush x:Key="ObsAccentBlue" Color="{StaticResource ObsAccentBlueKey}" />
+    <SolidColorBrush x:Key="ObsAccentBlueHover" Color="#3498F0" />
+    <SolidColorBrush x:Key="ObsAccentBluePressed" Color="#186EC0" />
 
     <!-- 3. Feux de Studio Mode (Preview / Program) -->
     <Color x:Key="ObsPreviewGreenKey">#2FE06A</Color>
@@ -110,17 +112,17 @@
         </Setter>
     </Style>
 
-    <!-- Style Mini-Bouton d'outils de Dock (+, -, flèches) -->
+    <!-- Style Mini-Bouton d'outils de Dock (+, -, engrenage, flèches) -->
     <Style x:Key="ObsDockToolButtonStyle" TargetType="Button">
-        <Setter Property="Background" Value="{StaticResource ObsButtonNormal}"/>
-        <Setter Property="Foreground" Value="{StaticResource ObsTextPrimary}"/>
-        <Setter Property="BorderBrush" Value="{StaticResource ObsButtonBorder}"/>
+        <Setter Property="Background" Value="#262B33"/>
+        <Setter Property="Foreground" Value="#E2E8F0"/>
+        <Setter Property="BorderBrush" Value="#363D47"/>
         <Setter Property="BorderThickness" Value="1"/>
         <Setter Property="Width" Value="26"/>
         <Setter Property="Height" Value="24"/>
-        <Setter Property="Margin" Value="1,0"/>
-        <Setter Property="FontSize" Value="11"/>
-        <Setter Property="FontWeight" Value="Bold"/>
+        <Setter Property="Margin" Value="2,0"/>
+        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
             <Setter.Value>
@@ -128,13 +130,17 @@
                     <Border Background="{TemplateBinding Background}"
                             BorderBrush="{TemplateBinding BorderBrush}"
                             BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="2">
+                            CornerRadius="4">
                         <ContentPresenter HorizontalAlignment="Center" VerticalAlignment="Center"/>
                     </Border>
                     <ControlTemplate.Triggers>
                         <Trigger Property="IsMouseOver" Value="True">
-                            <Setter Property="Background" Value="{StaticResource ObsButtonHover}"/>
-                            <Setter Property="Foreground" Value="{StaticResource ObsTextWhite}"/>
+                            <Setter Property="Background" Value="{StaticResource ObsAccentBlue}"/>
+                            <Setter Property="BorderBrush" Value="{StaticResource ObsAccentBlueHover}"/>
+                            <Setter Property="Foreground" Value="#FFFFFF"/>
+                        </Trigger>
+                        <Trigger Property="IsPressed" Value="True">
+                            <Setter Property="Background" Value="{StaticResource ObsAccentBluePressed}"/>
                         </Trigger>
                     </ControlTemplate.Triggers>
                 </ControlTemplate>

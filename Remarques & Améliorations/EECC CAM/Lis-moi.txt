@@ -17,3 +17,5 @@ Il doit y avoir une page de paramètre qui permettra de modifier :
 - Netteté
 
 Et tout ça avec un aperçu en directe et sans coupure de connexion.
+
+L'application s'ouvre et se connecte bien au logiciel mais au bout de quelques milliseconde ça reste bloquer en bug, j'aimerais que ce dernier n'envoie pas les images en continue mais une vidéo sans arrêt.

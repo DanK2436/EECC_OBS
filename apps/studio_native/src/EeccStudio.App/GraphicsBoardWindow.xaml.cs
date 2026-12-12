@@ -19,42 +19,22 @@ public partial class GraphicsBoardWindow : Window
     {
         InitializeComponent();
         _scene = scene;
-        ComboStyle.ItemsSource = Choices(
-            ("Classique", GraphicTextStyle.Classic),
-            ("Bandeau Broadcast", GraphicTextStyle.LowerThird),
-            ("Verset Or", GraphicTextStyle.Verse),
-            ("Titre Cinéma", GraphicTextStyle.Title),
-            ("Contour Pro", GraphicTextStyle.Outline),
-            ("Verre Dépoli (Glass)", GraphicTextStyle.Glass),
-            ("Dégradé Royal", GraphicTextStyle.RoyalGradient),
-            ("Néon Moderne", GraphicTextStyle.NeonModern),
-            ("Cartouche EECC", GraphicTextStyle.EeccCartouche),
-            ("Ruban Info", GraphicTextStyle.InfoRibbon),
-            ("Minimaliste Épuré", GraphicTextStyle.MinimalClean));
-        ComboMotion.ItemsSource = Choices(
-            ("Fixe", GraphicMotion.Still),
-            ("Défilement", GraphicMotion.Scroll),
-            ("Fondu", GraphicMotion.Fade),
-            ("Glissement Gauche", GraphicMotion.Slide),
-            ("Glissement Droite", GraphicMotion.SlideRight),
-            ("Glissement Bas", GraphicMotion.SlideUp),
-            ("Machine à écrire", GraphicMotion.Type),
-            ("Pulsation", GraphicMotion.Pulse),
-            ("Zoom Doux", GraphicMotion.SoftZoom),
-            ("Révélation Rideau", GraphicMotion.CurtainReveal));
-        ComboShape.ItemsSource = Choices(
-            ("Rectangle", GraphicShape.Rectangle),
-            ("Arrondi", GraphicShape.Rounded),
-            ("Cercle", GraphicShape.Circle),
-            ("Pilule", GraphicShape.Pill),
-            ("Biseauté", GraphicShape.Chamfer),
-            ("Parallélogramme Broadcast", GraphicShape.Parallelogram),
-            ("Onglet Gauche", GraphicShape.LeftTab),
-            ("Carte Accent", GraphicShape.AccentCard),
-            ("Ruban", GraphicShape.Ribbon));
-        ComboStyle.DisplayMemberPath = "Label";
-        ComboMotion.DisplayMemberPath = "Label";
-        ComboShape.DisplayMemberPath = "Label";
+
+        ComboStyle.ItemsSource = GraphicPresetCatalog.Styles;
+        ComboStyle.DisplayMemberPath = nameof(GraphicStylePreset.Name);
+        LblStyleCount.Text = $"Style ({GraphicPresetCatalog.Styles.Count})";
+
+        ComboMotion.ItemsSource = GraphicPresetCatalog.Motions;
+        ComboMotion.DisplayMemberPath = nameof(GraphicMotionPreset.Name);
+        LblMotionCount.Text = $"Animation ({GraphicPresetCatalog.Motions.Count})";
+
+        ComboShape.ItemsSource = GraphicPresetCatalog.Shapes;
+        ComboShape.DisplayMemberPath = nameof(GraphicShapePreset.Name);
+        LblShapeCount.Text = $"Forme ({GraphicPresetCatalog.Shapes.Count})";
+
+        ComboTickerTemplate.ItemsSource = GraphicPresetCatalog.TickerTemplates;
+        ComboTickerTemplate.DisplayMemberPath = nameof(TickerTemplatePreset.Name);
+
         Loaded += (_, _) =>
         {
             PreviewCanvas.SizeChanged += (_, _) => ShowPreview();
@@ -93,20 +73,48 @@ public partial class GraphicsBoardWindow : Window
         TxtName.Text = source.Name;
         TxtPrimary.Text = source.TextContent;
         TxtSecondary.Text = source.SecondaryText;
-        Select(ComboStyle, source.TextStyle);
-        Select(ComboMotion, source.Motion);
-        Select(ComboShape, source.Shape);
+
+        ComboStyle.SelectedItem = GraphicPresetCatalog.FindStyle(source.StylePresetId, source.TextStyle);
+        ComboMotion.SelectedItem = GraphicPresetCatalog.FindMotion(source.MotionPresetId, source.Motion);
+        ComboShape.SelectedItem = GraphicPresetCatalog.FindShape(source.ShapePresetId, source.Shape);
+
         SliderX.Value = source.XPercent;
         SliderY.Value = source.YPercent;
         SliderW.Value = Math.Clamp(source.WidthPercent, SliderW.Minimum, SliderW.Maximum);
         SliderH.Value = Math.Clamp(source.HeightPercent, SliderH.Minimum, SliderH.Maximum);
         SliderSize.Value = source.FontSize > 0 ? source.FontSize : 16;
         SliderSpeed.Value = source.ScrollSpeed;
+
         var image = source.Type == SourceType.Image;
+        var isTicker = source.Type == SourceType.ScrollingTicker || source.Motion == GraphicMotion.Scroll;
+        PanelTickerTemplate.Visibility = isTicker ? Visibility.Visible : Visibility.Collapsed;
+        if (isTicker && !string.IsNullOrWhiteSpace(source.TickerTemplateId))
+        {
+            ComboTickerTemplate.SelectedItem = GraphicPresetCatalog.TickerTemplates
+                .FirstOrDefault(t => t.Id == source.TickerTemplateId);
+        }
+
         LblPrimary.Text = image ? "Légende" : "Texte";
         LblSecondary.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
         TxtSecondary.Visibility = image ? Visibility.Collapsed : Visibility.Visible;
         BtnBrowse.Visibility = image ? Visibility.Visible : Visibility.Collapsed;
+        _loading = false;
+        ShowPreview();
+    }
+
+    private void ComboTickerTemplate_SelectionChanged(object sender, SelectionChangedEventArgs e)
+    {
+        if (_loading || _current == null) return;
+        if (ComboTickerTemplate.SelectedItem is not TickerTemplatePreset tpl) return;
+
+        _loading = true;
+        _current.TickerTemplateId = tpl.Id;
+        if (string.IsNullOrWhiteSpace(TxtPrimary.Text) || GraphicPresetCatalog.TickerTemplates.Any(t => t.SampleText == TxtPrimary.Text))
+            TxtPrimary.Text = tpl.SampleText;
+        ComboStyle.SelectedItem = GraphicPresetCatalog.FindStyle(tpl.StylePresetId, GraphicTextStyle.InfoRibbon);
+        ComboMotion.SelectedItem = GraphicPresetCatalog.FindMotion(tpl.MotionPresetId, GraphicMotion.Scroll);
+        ComboShape.SelectedItem = GraphicPresetCatalog.FindShape(tpl.ShapePresetId, GraphicShape.Rectangle);
+        SliderSpeed.Value = tpl.DefaultSpeed;
         _loading = false;
         ShowPreview();
     }
@@ -120,16 +128,26 @@ public partial class GraphicsBoardWindow : Window
         TextStyle = GraphicTextStyle.LowerThird,
         Motion = GraphicMotion.Slide,
         Shape = GraphicShape.AccentCard,
+        IsVisible = true,
     });
 
-    private void AddScroll_Click(object sender, RoutedEventArgs e) => Add(new StudioSource
+    private void AddScroll_Click(object sender, RoutedEventArgs e)
     {
-        Name = "Texte défilant",
-        Type = SourceType.ScrollingTicker,
-        TextContent = "Annonce du culte · bienvenue à l'Église Évangélique du Centre",
-        Motion = GraphicMotion.Scroll,
-        ScrollSpeed = 70,
-    });
+        var tpl = GraphicPresetCatalog.TickerTemplates[0];
+        Add(new StudioSource
+        {
+            Name = "Texte défilant",
+            Type = SourceType.ScrollingTicker,
+            TextContent = tpl.SampleText,
+            Motion = GraphicMotion.Scroll,
+            StylePresetId = tpl.StylePresetId,
+            MotionPresetId = tpl.MotionPresetId,
+            ShapePresetId = tpl.ShapePresetId,
+            TickerTemplateId = tpl.Id,
+            ScrollSpeed = tpl.DefaultSpeed,
+            IsVisible = true,
+        });
+    }
 
     private void AddImage_Click(object sender, RoutedEventArgs e)
     {
@@ -139,6 +157,7 @@ public partial class GraphicsBoardWindow : Window
             Type = SourceType.Image,
             Shape = GraphicShape.Rounded,
             Motion = GraphicMotion.Fade,
+            IsVisible = true,
         };
         if (PickImage(source))
             Add(source);
@@ -188,12 +207,25 @@ public partial class GraphicsBoardWindow : Window
 
     private void Apply_Click(object sender, RoutedEventArgs e)
     {
+        if (_current == null) return;
+        _current.IsVisible = true;
+        _current.GraphicPlaced = true;
         WriteCurrent();
         Applied?.Invoke();
         ShowPreview();
     }
 
     private void Remove_Click(object sender, RoutedEventArgs e)
+    {
+        if (_current == null)
+            return;
+        // Masquer de l'écran sans supprimer de la scène pour permettre un ré-affichage ultérieur
+        _current.IsVisible = false;
+        Applied?.Invoke();
+        ShowPreview();
+    }
+
+    private void Delete_Click(object sender, RoutedEventArgs e)
     {
         if (_current == null)
             return;
@@ -210,9 +242,23 @@ public partial class GraphicsBoardWindow : Window
         _current.Name = string.IsNullOrWhiteSpace(TxtName.Text) ? _current.Name : TxtName.Text.Trim();
         _current.TextContent = TxtPrimary.Text;
         _current.SecondaryText = TxtSecondary.Text;
-        _current.TextStyle = ValueOf(ComboStyle, _current.TextStyle);
-        _current.Motion = ValueOf(ComboMotion, _current.Motion);
-        _current.Shape = ValueOf(ComboShape, _current.Shape);
+
+        if (ComboStyle.SelectedItem is GraphicStylePreset st)
+        {
+            _current.StylePresetId = st.Id;
+            _current.TextStyle = st.BaseStyle;
+        }
+        if (ComboMotion.SelectedItem is GraphicMotionPreset mo)
+        {
+            _current.MotionPresetId = mo.Id;
+            _current.Motion = mo.BaseMotion;
+        }
+        if (ComboShape.SelectedItem is GraphicShapePreset sh)
+        {
+            _current.ShapePresetId = sh.Id;
+            _current.Shape = sh.BaseShape;
+        }
+
         _current.XPercent = SliderX.Value;
         _current.YPercent = SliderY.Value;
         _current.WidthPercent = SliderW.Value;
@@ -224,6 +270,8 @@ public partial class GraphicsBoardWindow : Window
             _current.Type = SourceType.ScrollingTicker;
         else if (_current.Type == SourceType.ScrollingTicker)
             _current.Type = SourceType.Text;
+
+        PanelTickerTemplate.Visibility = _current.Type == SourceType.ScrollingTicker ? Visibility.Visible : Visibility.Collapsed;
     }
 
     private void ShowPreview()
@@ -238,26 +286,9 @@ public partial class GraphicsBoardWindow : Window
             return;
         }
 
-        _preview.Paint(PreviewCanvas, [_current]);
+        // Toujours prévisualiser l'élément sélectionné même s'il est actuellement retiré de l'antenne
+        var clone = _current.Clone(newId: false);
+        clone.IsVisible = true;
+        _preview.Paint(PreviewCanvas, [clone]);
     }
-
-    private static void Select<T>(ComboBox box, T value) where T : struct
-    {
-        foreach (Choice<T> item in box.Items)
-        {
-            if (item.Value.Equals(value))
-            {
-                box.SelectedItem = item;
-                return;
-            }
-        }
-    }
-
-    private static T ValueOf<T>(ComboBox box, T fallback) where T : struct =>
-        box.SelectedItem is Choice<T> choice ? choice.Value : fallback;
-
-    private static Choice<T>[] Choices<T>(params (string Label, T Value)[] pairs) where T : struct =>
-        pairs.Select(pair => new Choice<T>(pair.Label, pair.Value)).ToArray();
-
-    private sealed record Choice<T>(string Label, T Value) where T : struct;
 }

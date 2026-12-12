@@ -79,6 +79,10 @@ namespace EeccStudio.Core.Models
         public GraphicTextStyle TextStyle { get; set; } = GraphicTextStyle.Classic;
         public GraphicMotion Motion { get; set; } = GraphicMotion.Still;
         public GraphicShape Shape { get; set; } = GraphicShape.Rectangle;
+        public string StylePresetId { get; set; } = string.Empty;
+        public string MotionPresetId { get; set; } = string.Empty;
+        public string ShapePresetId { get; set; } = string.Empty;
+        public string TickerTemplateId { get; set; } = string.Empty;
         public double XPercent { get; set; }
         public double YPercent { get; set; }
         public double WidthPercent { get; set; }
@@ -108,6 +112,10 @@ namespace EeccStudio.Core.Models
             TextStyle = TextStyle,
             Motion = Motion,
             Shape = Shape,
+            StylePresetId = StylePresetId,
+            MotionPresetId = MotionPresetId,
+            ShapePresetId = ShapePresetId,
+            TickerTemplateId = TickerTemplateId,
             XPercent = XPercent,
             YPercent = YPercent,
             WidthPercent = WidthPercent,

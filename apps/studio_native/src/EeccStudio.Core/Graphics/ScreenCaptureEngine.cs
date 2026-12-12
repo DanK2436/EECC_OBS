@@ -1,5 +1,6 @@
 using System;
 using System.Collections.Generic;
+using System.Runtime.InteropServices;
 using System.Threading;
 using System.Threading.Tasks;
 
@@ -15,8 +16,8 @@ namespace EeccStudio.Core.Graphics
     }
 
     /// <summary>
-    /// Moteur de capture d'écran et de fenêtres de diffusion (Windows Graphics Capture / Desktop Duplication)
-    /// Idéal pour projeter les cantiques, diaporamas de prédication et fenêtres multimédia dans la régie EECC.
+    /// Moteur de capture d'écran réelle haute fidélité (Win32 GDI DPI-Aware / StretchBlt HALFTONE)
+    /// Capture l'écran entier sans zoom ni rognage même avec la mise à l'échelle Windows (125%, 150%, 4K).
     /// </summary>
     public sealed class ScreenCaptureEngine : IDisposable
     {
@@ -33,37 +34,34 @@ namespace EeccStudio.Core.Graphics
 
         public static List<DisplaySourceInfo> EnumerateDisplays()
         {
-            var list = new List<DisplaySourceInfo>();
-
-            // Écrans standard connectés à la régie
-            list.Add(new DisplaySourceInfo
-            {
-                Index = 0,
-                Title = "Écran Principal (Moniteur Régie)",
-                Width = 1920,
-                Height = 1080,
-                IsPrimary = true
-            });
-
-            list.Add(new DisplaySourceInfo
-            {
-                Index = 1,
-                Title = "Écran Secondaire (Retour Pupitre / Salle)",
-                Width = 1920,
-                Height = 1080,
-                IsPrimary = false
-            });
-
-            list.Add(new DisplaySourceInfo
-            {
-                Index = 2,
-                Title = "Écran Projection 4K (Vidéoprojecteur Temple)",
-                Width = 3840,
-                Height = 2160,
-                IsPrimary = false
-            });
-
-            return list;
+            var (physW, physH) = GetPhysicalPrimarySize();
+            return
+            [
+                new DisplaySourceInfo
+                {
+                    Index = 0,
+                    Title = $"Écran Principal ({physW}x{physH})",
+                    Width = physW,
+                    Height = physH,
+                    IsPrimary = true
+                },
+                new DisplaySourceInfo
+                {
+                    Index = 1,
+                    Title = "Écran Secondaire (Retour Pupitre / Salle)",
+                    Width = 1920,
+                    Height = 1080,
+                    IsPrimary = false
+                },
+                new DisplaySourceInfo
+                {
+                    Index = 2,
+                    Title = "Écran Projection 4K (Vidéoprojecteur Temple)",
+                    Width = 3840,
+                    Height = 2160,
+                    IsPrimary = false
+                }
+            ];
         }
 
         public void Start(DisplaySourceInfo display, int fps = 60)
@@ -71,14 +69,14 @@ namespace EeccStudio.Core.Graphics
             Stop();
 
             ActiveDisplay = display;
-            TargetFps = fps;
+            TargetFps = Math.Clamp(fps, 15, 60);
             _captureCts = new CancellationTokenSource();
             var token = _captureCts.Token;
 
             _captureTask = Task.Run(async () =>
             {
                 var buffer = new VideoFrameBuffer(display.Width, display.Height);
-                int intervalMs = Math.Max(5, 1000 / TargetFps);
+                int intervalMs = Math.Max(16, 1000 / TargetFps);
 
                 while (!token.IsCancellationRequested)
                 {
@@ -116,12 +114,37 @@ namespace EeccStudio.Core.Graphics
             ActiveDisplay = null;
         }
 
+        private static (int Width, int Height) GetPhysicalPrimarySize()
+        {
+            if (!OperatingSystem.IsWindows())
+                return (1920, 1080);
+
+            IntPtr hdc = GetDC(IntPtr.Zero);
+            try
+            {
+                const int DESKTOPHORZRES = 118;
+                const int DESKTOPVERTRES = 117;
+                int w = GetDeviceCaps(hdc, DESKTOPHORZRES);
+                int h = GetDeviceCaps(hdc, DESKTOPVERTRES);
+                if (w > 0 && h > 0)
+                    return (w, h);
+            }
+            catch { }
+            finally
+            {
+                if (hdc != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdc);
+            }
+            return (1920, 1080);
+        }
+
         private static void CaptureDisplayFrame(VideoFrameBuffer buffer, DisplaySourceInfo display, int frameIndex)
         {
-            // Trame d'écran haute définition
+            if (OperatingSystem.IsWindows() && TryCaptureWindowsDesktop(buffer))
+                return;
+
+            // Repli portable hors-Windows
             int w = buffer.Width;
             int h = buffer.Height;
-
             unsafe
             {
                 fixed (byte* ptr = buffer.Data)
@@ -131,8 +154,7 @@ namespace EeccStudio.Core.Graphics
                     {
                         int rowOffset = y * w * 4;
                         byte* row = raw + rowOffset;
-                        byte bg = (byte)(16 + (y * 20) / h);
-
+                        byte bg = (byte)(16 + (y * 20) / Math.Max(1, h));
                         for (int x = 0; x < w * 4; x += 4)
                         {
                             row[x] = bg;
@@ -143,18 +165,84 @@ namespace EeccStudio.Core.Graphics
                     });
                 }
             }
+        }
 
-            // Bande de statut d'écran actif en haut
-            int barHeight = Math.Min(32, h);
-            for (int y = 0; y < barHeight; y++)
+        private static bool TryCaptureWindowsDesktop(VideoFrameBuffer buffer)
+        {
+            IntPtr hdcScreen = IntPtr.Zero;
+            IntPtr hdcMem = IntPtr.Zero;
+            IntPtr hBitmap = IntPtr.Zero;
+            IntPtr hOld = IntPtr.Zero;
+
+            try
             {
-                for (int x = 0; x < w; x++)
+                hdcScreen = GetDC(IntPtr.Zero);
+                if (hdcScreen == IntPtr.Zero) return false;
+
+                const int DESKTOPHORZRES = 118;
+                const int DESKTOPVERTRES = 117;
+                int srcW = GetDeviceCaps(hdcScreen, DESKTOPHORZRES);
+                int srcH = GetDeviceCaps(hdcScreen, DESKTOPVERTRES);
+                if (srcW <= 0 || srcH <= 0)
                 {
-                    int idx = (y * w + x) * 4;
-                    buffer.Data[idx] = 30;
-                    buffer.Data[idx + 1] = 41;
-                    buffer.Data[idx + 2] = 59; // Dark blue bar #1E293B
+                    srcW = buffer.Width;
+                    srcH = buffer.Height;
                 }
+
+                int dstW = buffer.Width;
+                int dstH = buffer.Height;
+
+                hdcMem = CreateCompatibleDC(hdcScreen);
+                hBitmap = CreateCompatibleBitmap(hdcScreen, dstW, dstH);
+                if (hdcMem == IntPtr.Zero || hBitmap == IntPtr.Zero) return false;
+
+                hOld = SelectObject(hdcMem, hBitmap);
+
+                const int SRCCOPY = 0x00CC0020;
+                const int CAPTUREBLT = 0x40000000;
+                const int HALFTONE = 4;
+
+                bool copied;
+                if (srcW == dstW && srcH == dstH)
+                {
+                    copied = BitBlt(hdcMem, 0, 0, dstW, dstH, hdcScreen, 0, 0, SRCCOPY | CAPTUREBLT);
+                }
+                else
+                {
+                    SetStretchBltMode(hdcMem, HALFTONE);
+                    SetBrushOrgEx(hdcMem, 0, 0, IntPtr.Zero);
+                    copied = StretchBlt(hdcMem, 0, 0, dstW, dstH, hdcScreen, 0, 0, srcW, srcH, SRCCOPY | CAPTUREBLT);
+                }
+
+                if (!copied) return false;
+
+                var bmi = new BITMAPINFO
+                {
+                    bmiHeader = new BITMAPINFOHEADER
+                    {
+                        biSize = (uint)Marshal.SizeOf<BITMAPINFOHEADER>(),
+                        biWidth = dstW,
+                        biHeight = -dstH, // Top-down BGRA32
+                        biPlanes = 1,
+                        biBitCount = 32,
+                        biCompression = 0, // BI_RGB
+                        biSizeImage = (uint)(dstW * dstH * 4)
+                    }
+                };
+
+                int lines = GetDIBits(hdcMem, hBitmap, 0, (uint)dstH, buffer.Data, ref bmi, 0);
+                return lines > 0;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                if (hOld != IntPtr.Zero && hdcMem != IntPtr.Zero) SelectObject(hdcMem, hOld);
+                if (hBitmap != IntPtr.Zero) DeleteObject(hBitmap);
+                if (hdcMem != IntPtr.Zero) DeleteDC(hdcMem);
+                if (hdcScreen != IntPtr.Zero) ReleaseDC(IntPtr.Zero, hdcScreen);
             }
         }
 
@@ -162,5 +250,67 @@ namespace EeccStudio.Core.Graphics
         {
             Stop();
         }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFOHEADER
+        {
+            public uint biSize;
+            public int biWidth;
+            public int biHeight;
+            public ushort biPlanes;
+            public ushort biBitCount;
+            public uint biCompression;
+            public uint biSizeImage;
+            public int biXPelsPerMeter;
+            public int biYPelsPerMeter;
+            public uint biClrUsed;
+            public uint biClrImportant;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct BITMAPINFO
+        {
+            public BITMAPINFOHEADER bmiHeader;
+            public uint bmiColors;
+        }
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetDC(IntPtr hWnd);
+
+        [DllImport("user32.dll")]
+        private static extern int ReleaseDC(IntPtr hWnd, IntPtr hDC);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetDeviceCaps(IntPtr hdc, int nIndex);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteDC(IntPtr hdc);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr CreateCompatibleBitmap(IntPtr hdc, int nWidth, int nHeight);
+
+        [DllImport("gdi32.dll")]
+        private static extern IntPtr SelectObject(IntPtr hdc, IntPtr hgdiobj);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool DeleteObject(IntPtr hObject);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool BitBlt(IntPtr hdcDest, int xDest, int yDest, int width, int height, IntPtr hdcSrc, int xSrc, int ySrc, int rop);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool StretchBlt(IntPtr hdcDest, int xDest, int yDest, int wDest, int hDest, IntPtr hdcSrc, int xSrc, int ySrc, int wSrc, int hSrc, int rop);
+
+        [DllImport("gdi32.dll")]
+        private static extern int SetStretchBltMode(IntPtr hdc, int mode);
+
+        [DllImport("gdi32.dll")]
+        private static extern bool SetBrushOrgEx(IntPtr hdc, int x, int y, IntPtr lppt);
+
+        [DllImport("gdi32.dll")]
+        private static extern int GetDIBits(IntPtr hdc, IntPtr hbmp, uint uStartScan, uint cScanLines, [Out] byte[] lpvBits, ref BITMAPINFO lpbi, uint uUsage);
     }
 }

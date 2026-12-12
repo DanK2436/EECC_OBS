@@ -49,9 +49,9 @@
     <Grid Margin="16">
         <!-- 1. ÉCRAN DE CONNEXION ADMIN SUPABASE + OTP CONDITIONNEL -->
         <Grid x:Name="PanelAuth" Visibility="Visible">
-            <Border Style="{StaticResource CardBorder}" Width="440" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28">
+            <Border Style="{StaticResource CardBorder}" BorderBrush="#2089E6" BorderThickness="1.5" Width="440" VerticalAlignment="Center" HorizontalAlignment="Center" Padding="28">
                 <StackPanel>
-                    <TextBlock Text="ESPACE TRÉSORERIE &amp; ADMIN EECC" FontSize="17" FontWeight="Black" Foreground="#38BDF8" HorizontalAlignment="Center"/>
+                    <TextBlock Text="ESPACE TRÉSORERIE &amp; ADMIN EECC" FontSize="17" FontWeight="Black" Foreground="#2089E6" HorizontalAlignment="Center"/>
                     <TextBlock Text="Connexion sécurisée via votre compte Administrateur Supabase" FontSize="12" Foreground="#94A3B8" HorizontalAlignment="Center" Margin="0,4,0,20" TextWrapping="Wrap" TextAlignment="Center"/>
 
                     <StackPanel x:Name="PanelCredentials">
@@ -61,16 +61,16 @@
                         <TextBlock Text="Mot de passe :" Foreground="#CBD5E1" FontSize="12" Margin="0,0,0,4"/>
                         <PasswordBox x:Name="PwdAdminPassword" Padding="10,8" Margin="0,0,0,16"/>
 
-                        <Button x:Name="BtnAdminLogin" Content="Se connecter" Padding="12,10" Background="#38BDF8" Foreground="#0F172A" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Click="BtnAdminLogin_Click"/>
+                        <Button x:Name="BtnAdminLogin" Content="Se connecter" Padding="12,10" Background="#2089E6" Foreground="White" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Click="BtnAdminLogin_Click"/>
                     </StackPanel>
 
                     <StackPanel x:Name="PanelAdminOtp" Visibility="Collapsed">
-                        <Border Background="#0F172A" BorderBrush="#38BDF8" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
+                        <Border Background="#0F172A" BorderBrush="#2089E6" BorderThickness="1" CornerRadius="6" Padding="12" Margin="0,0,0,14">
                             <TextBlock x:Name="TxtAdminOtpInfo" Text="Un code de vérification à 5 caractères a été envoyé à votre adresse OTP configurée." Foreground="#E0F2FE" FontSize="12" TextWrapping="Wrap"/>
                         </Border>
                         <TextBlock Text="Code OTP (5 caractères) :" Foreground="#CBD5E1" FontSize="12" Margin="0,0,0,4"/>
                         <TextBox x:Name="TxtAdminOtpCode" FontSize="18" FontFamily="Consolas" FontWeight="Bold" Padding="10,8" Margin="0,0,0,14" MaxLength="5"/>
-                        <Button Content="Vérifier et ouvrir" Padding="12,10" Background="#238636" Foreground="White" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Margin="0,0,0,8" Click="BtnVerifyAdminOtp_Click"/>
+                        <Button Content="Vérifier et ouvrir" Padding="12,10" Background="#2089E6" Foreground="White" FontWeight="Bold" BorderThickness="0" Cursor="Hand" Margin="0,0,0,8" Click="BtnVerifyAdminOtp_Click"/>
                         <Button Content="Renvoyer le code" Padding="10,6" Background="#21262D" Foreground="#CBD5E1" BorderBrush="#30363D" Click="BtnResendAdminOtp_Click"/>
                     </StackPanel>
 

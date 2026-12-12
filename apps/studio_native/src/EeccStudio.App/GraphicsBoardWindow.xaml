@@ -2,8 +2,8 @@
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
         Title="Habillage à l'écran — EECC Studio"
-        Height="720" Width="980"
-        MinHeight="640" MinWidth="860"
+        Height="740" Width="1020"
+        MinHeight="640" MinWidth="880"
         Background="#14151C"
         FontFamily="Segoe UI"
         WindowStartupLocation="CenterOwner">
@@ -14,24 +14,30 @@
         </Grid.ColumnDefinitions>
         <DockPanel>
             <TextBlock DockPanel.Dock="Top" Text="Habillage" FontSize="20" FontWeight="SemiBold" Foreground="White"/>
-            <TextBlock DockPanel.Dock="Top" Text="Textes fixes, textes défilants et images de la scène." Foreground="#8E9297" TextWrapping="Wrap" Margin="0,4,12,12"/>
+            <TextBlock DockPanel.Dock="Top" Text="Textes fixes, textes défilants (500+ modèles) et images de la scène." Foreground="#8E9297" TextWrapping="Wrap" Margin="0,4,12,12"/>
             <StackPanel DockPanel.Dock="Top" Margin="0,0,12,12">
-                <Button Content="Texte fixe" Click="AddStill_Click" Padding="10,6" Margin="0,0,0,6" Background="#1F4B99" Foreground="White" BorderThickness="0"/>
-                <Button Content="Texte défilant" Click="AddScroll_Click" Padding="10,6" Margin="0,0,0,6" Background="#1C2128" Foreground="White" BorderBrush="#30363D"/>
-                <Button Content="Image" Click="AddImage_Click" Padding="10,6" Background="#1C2128" Foreground="White" BorderBrush="#30363D"/>
+                <Button Content="Texte fixe" Click="AddStill_Click" Padding="10,7" Margin="0,0,0,6" Background="#2089E6" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"/>
+                <Button Content="Texte défilant" Click="AddScroll_Click" Padding="10,7" Margin="0,0,0,6" Background="#1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand"/>
+                <Button Content="Image" Click="AddImage_Click" Padding="10,7" Background="#1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand"/>
             </StackPanel>
             <ListBox x:Name="ListGraphics" Background="#0D1117" Foreground="White" BorderBrush="#30363D" SelectionChanged="ListGraphics_SelectionChanged"/>
         </DockPanel>
         <Grid Grid.Column="1" Margin="8,0,0,0">
             <Grid.RowDefinitions>
                 <RowDefinition Height="*"/>
-                <RowDefinition Height="210"/>
+                <RowDefinition Height="200"/>
                 <RowDefinition Height="Auto"/>
             </Grid.RowDefinitions>
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel>
                     <TextBlock Text="Nom" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                     <TextBox x:Name="TxtName" Padding="8,6" Margin="0,0,0,10" Background="#0D1117" Foreground="White" BorderBrush="#30363D"/>
+
+                    <StackPanel x:Name="PanelTickerTemplate" Margin="0,0,0,10" Visibility="Collapsed">
+                        <TextBlock Text="Modèle de texte défilant (500+ modèles professionnels)" Foreground="#38BDF8" FontWeight="SemiBold" Margin="0,0,0,4"/>
+                        <ComboBox x:Name="ComboTickerTemplate" Padding="6,5" SelectionChanged="ComboTickerTemplate_SelectionChanged"/>
+                    </StackPanel>
+
                     <TextBlock x:Name="LblPrimary" Text="Texte" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                     <TextBox x:Name="TxtPrimary" Padding="8,6" Margin="0,0,0,10" Background="#0D1117" Foreground="White" BorderBrush="#30363D" AcceptsReturn="True" MinHeight="48" TextWrapping="Wrap"/>
                     <TextBlock x:Name="LblSecondary" Text="Deuxième ligne" Foreground="#C9D1D9" Margin="0,0,0,4"/>
@@ -43,15 +49,15 @@
                             <ColumnDefinition Width="*"/>
                         </Grid.ColumnDefinitions>
                         <StackPanel Margin="0,0,8,0">
-                            <TextBlock Text="Style" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="LblStyleCount" Text="Style (500+)" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                             <ComboBox x:Name="ComboStyle" Padding="6,4"/>
                         </StackPanel>
                         <StackPanel Grid.Column="1" Margin="0,0,8,0">
-                            <TextBlock Text="Animation" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="LblMotionCount" Text="Animation (100)" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                             <ComboBox x:Name="ComboMotion" Padding="6,4"/>
                         </StackPanel>
                         <StackPanel Grid.Column="2">
-                            <TextBlock Text="Forme" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+                            <TextBlock x:Name="LblShapeCount" Text="Forme (50+)" Foreground="#C9D1D9" Margin="0,0,0,4"/>
                             <ComboBox x:Name="ComboShape" Padding="6,4"/>
                         </StackPanel>
                     </Grid>
@@ -95,8 +101,9 @@
                 <Canvas x:Name="PreviewCanvas" Background="#10141A"/>
             </Border>
             <StackPanel Grid.Row="2" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
-                <Button Content="Retirer" Click="Remove_Click" Padding="14,7" Margin="0,0,8,0" Background="#2A1616" Foreground="#FF8A8A" BorderBrush="#5C1D1D"/>
-                <Button Content="Afficher à l'écran" Click="Apply_Click" Padding="14,7" Background="#1F4B99" Foreground="White" BorderThickness="0"/>
+                <Button Content="Supprimer" Click="Delete_Click" Padding="12,7" Margin="0,0,8,0" Background="#1C2128" Foreground="#94A3B8" BorderBrush="#30363D" Cursor="Hand" ToolTip="Supprimer définitivement de la liste"/>
+                <Button Content="Retirer" Click="Remove_Click" Padding="14,7" Margin="0,0,8,0" Background="#2A1616" Foreground="#FF8A8A" BorderBrush="#5C1D1D" Cursor="Hand" ToolTip="Masquer de l'écran (ré-affichable)"/>
+                <Button Content="Afficher à l'écran" Click="Apply_Click" Padding="16,7" Background="#2089E6" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand" ToolTip="Envoyer vers le Preview (puis Transition pour le Direct)"/>
             </StackPanel>
         </Grid>
     </Grid>

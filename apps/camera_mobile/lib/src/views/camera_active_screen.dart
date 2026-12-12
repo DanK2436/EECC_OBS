@@ -63,9 +63,9 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   double _maxZoom = 4.0;
   double _baseScale = 1.0;
 
-  // Configuration Haute Performance
-  ResolutionPreset _currentResolution = ResolutionPreset.max;
-  int _targetFps = 300;
+  // Configuration Haute Performance (1080p continu à 30-60 FPS sans saturation)
+  ResolutionPreset _currentResolution = ResolutionPreset.high;
+  int _targetFps = 60;
   bool _isFlipped180 = false;
   bool _showRuleOfThirds = false;
 
@@ -154,7 +154,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       description,
       _currentResolution,
       enableAudio: true, // On garde le flux ouvert et on mute dynamiquement sans réinitialiser la caméra
-      imageFormatGroup: ImageFormatGroup.jpeg,
+      imageFormatGroup: Platform.isAndroid ? ImageFormatGroup.yuv420 : ImageFormatGroup.bgra8888,
     );
 
     _cameraController = controller;
@@ -307,6 +307,23 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     try {
       if (image.format.group == ImageFormatGroup.jpeg && image.planes.isNotEmpty) {
         _connectionService.sendVideoFrame(image.planes.first.bytes);
+        return;
+      }
+      if (image.planes.length >= 3) {
+        final jpeg = await _device.invokeMethod<Uint8List>('yuvToJpeg', {
+          'y': image.planes[0].bytes,
+          'u': image.planes[1].bytes,
+          'v': image.planes[2].bytes,
+          'width': image.width,
+          'height': image.height,
+          'yRowStride': image.planes[0].bytesPerRow,
+          'uvRowStride': image.planes[1].bytesPerRow,
+          'uvPixelStride': image.planes[1].bytesPerPixel ?? 1,
+          'quality': 80,
+        });
+        if (jpeg != null && jpeg.isNotEmpty) {
+          _connectionService.sendVideoFrame(jpeg);
+        }
         return;
       }
       final nv21 = _nv21(image);

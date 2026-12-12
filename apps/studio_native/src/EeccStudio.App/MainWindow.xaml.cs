@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.ObjectModel;
 using System.Diagnostics;
 using System.IO;
@@ -597,6 +597,80 @@ namespace EeccStudio
             }
         }
 
+        private void BtnSceneProperties_Click(object sender, RoutedEventArgs e)
+        {
+            if (ListScenes.SelectedItem is not StudioScene scene) return;
+
+            var dlg = new Window
+            {
+                Title = $"Paramètres de la scène — {scene.Name}",
+                Width = 460,
+                Height = 460,
+                WindowStartupLocation = WindowStartupLocation.CenterOwner,
+                Owner = this,
+                Background = (Brush)new BrushConverter().ConvertFrom("#18191C")!,
+                Foreground = Brushes.White,
+                ResizeMode = ResizeMode.NoResize
+            };
+
+            var root = new StackPanel { Margin = new Thickness(18) };
+            root.Children.Add(new TextBlock { Text = "Nom de la scène :", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 6) });
+            var txtName = new TextBox { Text = scene.Name, Margin = new Thickness(0, 0, 0, 14) };
+            root.Children.Add(txtName);
+
+            root.Children.Add(new TextBlock { Text = "Sources actives dans cette scène :", FontSize = 12, FontWeight = FontWeights.SemiBold, Foreground = Brushes.LightGray, Margin = new Thickness(0, 0, 0, 6) });
+            var listPanel = new StackPanel();
+            var checkPairs = new List<(StudioSource Source, CheckBox Box)>();
+            foreach (var src in scene.Sources)
+            {
+                var cb = new CheckBox
+                {
+                    Content = $"{src.Name} ({src.Type})",
+                    IsChecked = src.IsVisible,
+                    Foreground = Brushes.White,
+                    Margin = new Thickness(0, 3, 0, 3)
+                };
+                checkPairs.Add((src, cb));
+                listPanel.Children.Add(cb);
+            }
+            var scroll = new ScrollViewer { Height = 220, Content = listPanel, Margin = new Thickness(0, 0, 0, 14) };
+            root.Children.Add(scroll);
+
+            var btnRow = new StackPanel { Orientation = Orientation.Horizontal, HorizontalAlignment = HorizontalAlignment.Right };
+            var btnCancel = new Button { Content = "Annuler", Padding = new Thickness(14, 7, 14, 7), Margin = new Thickness(0, 0, 8, 0), Background = (Brush)new BrushConverter().ConvertFrom("#36393F")!, Foreground = Brushes.White, BorderThickness = new Thickness(0) };
+            btnCancel.Click += (_, _) => dlg.Close();
+            var btnSave = new Button { Content = "Enregistrer", Padding = new Thickness(16, 7, 16, 7), Background = (Brush)new BrushConverter().ConvertFrom("#2089E6")!, Foreground = Brushes.White, FontWeight = FontWeights.Bold, BorderThickness = new Thickness(0) };
+            btnSave.Click += (_, _) =>
+            {
+                var newName = txtName.Text.Trim();
+                if (!string.IsNullOrWhiteSpace(newName))
+                    scene.Name = newName;
+                foreach (var pair in checkPairs)
+                    pair.Source.IsVisible = pair.Box.IsChecked == true;
+
+                ListScenes.Items.Refresh();
+                ListSources.Items.Refresh();
+                TxtPreviewSceneName.Text = $"Scène : {scene.Name}";
+                PaintPreviewOverlays();
+                dlg.Close();
+            };
+            btnRow.Children.Add(btnCancel);
+            btnRow.Children.Add(btnSave);
+            root.Children.Add(btnRow);
+
+            dlg.Content = root;
+            dlg.ShowDialog();
+        }
+
+        private void BtnRemoveScene_Click_Unused(object sender, RoutedEventArgs e)
+        {
+            if (ListScenes.SelectedItem is StudioScene selected && _scenes.Count > 1)
+            {
+                _scenes.Remove(selected);
+                ListScenes.SelectedIndex = 0;
+            }
+        }
+
         private void BtnMoveSceneUp_Click(object sender, RoutedEventArgs e)
         {
             int idx = ListScenes.SelectedIndex;
@@ -1073,6 +1147,58 @@ namespace EeccStudio
                 strip.ToggleLock();
         }
 
+        private void BtnAddAudioTrackFromSource_Click(object sender, RoutedEventArgs e)
+        {
+            if (_audioEngine == null || ListScenes.SelectedItem is not StudioScene scene) return;
+
+            var audioSources = scene.Sources
+                .Where(s => s.Type is SourceType.AudioInput or SourceType.MediaVideo or SourceType.MobileCamera or SourceType.PhysicalCamera)
+                .ToList();
+
+            var menu = new ContextMenu();
+            foreach (var src in audioSources)
+            {
+                var mi = new MenuItem { Header = $"Ajouter piste : {src.Name}" };
+                mi.Click += (_, _) => AddAudioTrack(src.Name);
+                menu.Items.Add(mi);
+            }
+            if (audioSources.Count > 0)
+                menu.Items.Add(new Separator());
+
+            var miNewMic = new MenuItem { Header = "+ Nouvelle source Audio (Micro / Aux)" };
+            miNewMic.Click += (_, _) =>
+            {
+                var src = new StudioSource { Name = $"Micro Source {_mixerStrips.Count + 1}", Type = SourceType.AudioInput, Details = "Entrée Audio" };
+                scene.Sources.Add(src);
+                ListSources.Items.Refresh();
+                AddAudioTrack(src.Name);
+            };
+            menu.Items.Add(miNewMic);
+            menu.IsOpen = true;
+        }
+
+        private void AddAudioTrack(string trackName)
+        {
+            if (_audioEngine == null) return;
+            var id = $"src-{Guid.NewGuid().ToString("N")[..6]}";
+            _audioEngine.AddChannel(id, trackName);
+            var channel = _audioEngine.Channels.FirstOrDefault(c => c.Id == id);
+            if (channel != null)
+                _mixerStrips.Add(new MixerStrip(_audioEngine, channel));
+        }
+
+        private void MixerRemove_Click(object sender, RoutedEventArgs e)
+        {
+            if ((sender as FrameworkElement)?.Tag is not MixerStrip strip || _audioEngine == null) return;
+            if (_mixerStrips.Count <= 1 || strip.Id == "master")
+            {
+                MessageBox.Show("La piste Master et au moins une piste audio doivent rester actives dans le mélangeur.", "Mélangeur Audio", MessageBoxButton.OK, MessageBoxImage.Information);
+                return;
+            }
+            if (_audioEngine.RemoveChannel(strip.Id))
+                _mixerStrips.Remove(strip);
+        }
+
         private void MenuAdvancedAudio_Click(object sender, RoutedEventArgs e)
         {
             var dialog = new AdvancedAudioWindow(_mixerStrips.ToList()) { Owner = this };
@@ -1187,7 +1313,9 @@ namespace EeccStudio
         private void ApplyOverlaysFromScene()
         {
             PaintPreviewOverlays();
-            PaintProgramOverlays();
+            if (!_isStudioMode)
+                PaintProgramOverlays();
+            ListSources.Items.Refresh();
         }
 
         private void PaintPreviewOverlays()
@@ -1206,16 +1334,53 @@ namespace EeccStudio
             ProgramGraphicStamp.Use(scene.Sources, CanvasProgramGraphics.ActualHeight);
         }
 
+        private bool _uiLocked;
+
+        private void MenuLockUi_Click(object sender, RoutedEventArgs e)
+        {
+            _uiLocked = !_uiLocked;
+            MenuLockUiToggle.IsChecked = _uiLocked;
+            MenuLockDocksToggle.IsChecked = _uiLocked;
+
+            BtnAddScene.IsEnabled = !_uiLocked;
+            BtnRemoveScene.IsEnabled = !_uiLocked;
+            BtnMoveSceneUp.IsEnabled = !_uiLocked;
+            BtnMoveSceneDown.IsEnabled = !_uiLocked;
+            BtnAddSource.IsEnabled = !_uiLocked;
+            BtnRemoveSource.IsEnabled = !_uiLocked;
+        }
+
+        private void MenuToggleStatusBar_Click(object sender, RoutedEventArgs e)
+        {
+            var visible = MenuStatusBarToggle.IsChecked;
+            StatusBarBorder.Visibility = visible ? Visibility.Visible : Visibility.Collapsed;
+            RowStatusBar.Height = visible ? new GridLength(24) : new GridLength(0);
+        }
+
+        private void MenuToggleDock_Click(object sender, RoutedEventArgs e)
+        {
+            if (sender is not MenuItem item || item.Tag is not string tag) return;
+            var vis = item.IsChecked ? Visibility.Visible : Visibility.Collapsed;
+            switch (tag)
+            {
+                case "Scenes": DockScenes.Visibility = vis; break;
+                case "Sources": PanelSources.Visibility = vis; break;
+                case "Mixer": DockMixer.Visibility = vis; break;
+                case "Transitions": DockTransitions.Visibility = vis; break;
+                case "Commands": DockCommands.Visibility = vis; break;
+            }
+        }
+
         private void MenuFullscreen_Click(object sender, RoutedEventArgs e)
         {
-            if (WindowState == WindowState.Maximized && WindowStyle == WindowStyle.None)
+            if (WindowState == WindowState.Maximized)
             {
                 WindowStyle = WindowStyle.SingleBorderWindow;
                 WindowState = WindowState.Normal;
             }
             else
             {
-                WindowStyle = WindowStyle.None;
+                WindowStyle = WindowStyle.SingleBorderWindow; // Garder menu + Réduire/Agrandir/Fermer visibles
                 WindowState = WindowState.Maximized;
             }
         }
@@ -1459,6 +1624,8 @@ namespace EeccStudio
             });
         }
 
+        private int _screenEncodeBusy;
+
         private void OnScreenCaptureFrameArrived(VideoFrameBuffer frame)
         {
             Dispatcher.BeginInvoke(DispatcherPriority.Render, () =>
@@ -1475,7 +1642,28 @@ namespace EeccStudio
                     {
                         ImgProgramVideo.Source = bitmap;
                         PanelProgramSlate.Visibility = Visibility.Collapsed;
-                        TxtProgramLiveFooter.Text = "Image reçue · Capture Écran";
+                        TxtProgramLiveFooter.Text = $"Flux continu · Capture Écran {frame.Width}x{frame.Height}";
+                        if (System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 1) == 0)
+                        {
+                            _ = Task.Run(() =>
+                            {
+                                try
+                                {
+                                    var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+                                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                                    using var ms = new MemoryStream();
+                                    encoder.Save(ms);
+                                    var bytes = ms.ToArray();
+                                    _cameraServer.ActiveProgramFrameBytes = bytes;
+                                    _replayBuffer?.AppendFrame(bytes);
+                                }
+                                catch { }
+                                finally
+                                {
+                                    System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 0);
+                                }
+                            });
+                        }
                     }
                 }
                 catch { }
@@ -1498,7 +1686,28 @@ namespace EeccStudio
                     {
                         ImgProgramVideo.Source = bitmap;
                         PanelProgramSlate.Visibility = Visibility.Collapsed;
-                        TxtProgramLiveFooter.Text = "Image reçue · Vidéo Média";
+                        TxtProgramLiveFooter.Text = "Flux continu · Vidéo Média";
+                        if (System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 1) == 0)
+                        {
+                            _ = Task.Run(() =>
+                            {
+                                try
+                                {
+                                    var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+                                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                                    using var ms = new MemoryStream();
+                                    encoder.Save(ms);
+                                    var bytes = ms.ToArray();
+                                    _cameraServer.ActiveProgramFrameBytes = bytes;
+                                    _replayBuffer?.AppendFrame(bytes);
+                                }
+                                catch { }
+                                finally
+                                {
+                                    System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 0);
+                                }
+                            });
+                        }
                     }
                 }
                 catch { }

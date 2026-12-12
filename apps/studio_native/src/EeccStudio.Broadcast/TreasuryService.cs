@@ -101,7 +101,7 @@ public sealed class TreasuryService
         using var secResp = await _http.SendAsync(secReq, ct);
         var secJson = await secResp.Content.ReadAsStringAsync(ct);
         if (!secResp.IsSuccessStatusCode)
-            throw new InvalidOperationException("Ce compte ne dispose pas des droits Administrateur ou Trésorier.");
+            throw new InvalidOperationException(ExtractError(secJson, "Ce compte ne dispose pas des droits Administrateur ou Trésorier."));
 
         using var secDoc = JsonDocument.Parse(secJson);
         var root = secDoc.RootElement;

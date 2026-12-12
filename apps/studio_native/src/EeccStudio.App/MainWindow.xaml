@@ -45,7 +45,7 @@
             <RowDefinition Height="Auto"/> <!-- 0. Barre de Menus Supérieure -->
             <RowDefinition Height="*"/>    <!-- 1. Espace Moniteurs Vidéo (Preview / Transition / Program) -->
             <RowDefinition Height="280"/>  <!-- 2. Rangée Inférieure des Docks OBS -->
-            <RowDefinition Height="24"/>   <!-- 3. Barre d'État Inférieure Officielle OBS -->
+            <RowDefinition x:Name="RowStatusBar" Height="24"/>   <!-- 3. Barre d'État Inférieure Officielle OBS -->
         </Grid.RowDefinitions>
 
         <!-- ======================================================== -->
@@ -121,25 +121,25 @@
                     <!-- 3. MENU AFFICHAGE (OBS STUDIO) -->
                     <MenuItem Header="_Affichage" Style="{StaticResource ObsMenuItemStyle}">
                         <MenuItem x:Name="MenuStudioModeToggle" Header="Mode Studio" IsCheckable="True" IsChecked="True" Click="BtnStudioMode_Click" InputGestureText="F10"/>
-                        <MenuItem Header="Plein écran (Interface complète)" Click="MenuFullscreen_Click" InputGestureText="F11"/>
+                        <MenuItem x:Name="MenuFullscreenToggle" Header="Plein écran (Interface complète)" IsCheckable="True" Click="MenuFullscreen_Click" InputGestureText="F11"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <MenuItem Header="Réinitialiser l'interface utilisateur" Click="MenuResetUi_Click"/>
-                        <MenuItem Header="Verrouiller l'interface utilisateur" IsCheckable="True"/>
+                        <MenuItem x:Name="MenuLockUiToggle" Header="Verrouiller l'interface utilisateur" IsCheckable="True" Click="MenuLockUi_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
-                        <MenuItem Header="Afficher la barre d'état" IsCheckable="True" IsChecked="True"/>
+                        <MenuItem x:Name="MenuStatusBarToggle" Header="Afficher la barre d'état" IsCheckable="True" IsChecked="True" Click="MenuToggleStatusBar_Click"/>
                         <MenuItem Header="Afficher les statistiques" Click="MenuLanStatus_Click"/>
                     </MenuItem>
 
                     <!-- 4. MENU DOCKS (OBS STUDIO + EECC SPÉCIFICATIONS) -->
                     <MenuItem Header="_Docks" Style="{StaticResource ObsMenuItemStyle}">
-                        <MenuItem Header="Verrouiller les Docks" IsCheckable="True"/>
+                        <MenuItem x:Name="MenuLockDocksToggle" Header="Verrouiller les Docks" IsCheckable="True" Click="MenuLockUi_Click"/>
                         <MenuItem Header="Réinitialiser les Docks" Click="MenuResetUi_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
-                        <MenuItem Header="Scènes" IsCheckable="True" IsChecked="True"/>
-                        <MenuItem Header="Sources" IsCheckable="True" IsChecked="True"/>
-                        <MenuItem Header="Mélangeur audio" IsCheckable="True" IsChecked="True"/>
-                        <MenuItem Header="Transitions de scène" IsCheckable="True" IsChecked="True"/>
-                        <MenuItem Header="Commandes" IsCheckable="True" IsChecked="True"/>
+                        <MenuItem x:Name="MenuDockScenes" Header="Scènes" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Scenes"/>
+                        <MenuItem x:Name="MenuDockSources" Header="Sources" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Sources"/>
+                        <MenuItem x:Name="MenuDockMixer" Header="Mélangeur audio" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Mixer"/>
+                        <MenuItem x:Name="MenuDockTransitions" Header="Transitions de scène" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Transitions"/>
+                        <MenuItem x:Name="MenuDockCommands" Header="Commandes" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Commands"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <!-- Docks spécifiques Écosystème EECC -->
                         <MenuItem Header="📱 Dock Surveillance EECC Caméra (15 Mobiles Wi-Fi)" IsCheckable="True" IsChecked="True" Click="BtnPairQr_Click"/>
@@ -424,7 +424,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- DOCK 1 : SCÈNES -->
-            <Border Grid.Column="0" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
+            <Border Grid.Column="0" x:Name="DockScenes" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="26"/> <!-- En-Tête Dock -->
@@ -449,6 +449,7 @@
                         <StackPanel Orientation="Horizontal" HorizontalAlignment="Left" Margin="4,2">
                             <Button x:Name="BtnAddScene" Click="BtnAddScene_Click" Content="+" Style="{StaticResource ObsDockToolButtonStyle}" ToolTip="Ajouter une scène"/>
                             <Button x:Name="BtnRemoveScene" Click="BtnRemoveScene_Click" Content="-" Style="{StaticResource ObsDockToolButtonStyle}" ToolTip="Supprimer la scène"/>
+                            <Button x:Name="BtnSceneProperties" Click="BtnSceneProperties_Click" Content="⚙" Style="{StaticResource ObsDockToolButtonStyle}" ToolTip="Paramètres de la scène (Nom &amp; Sources)"/>
                             <Button x:Name="BtnMoveSceneUp" Click="BtnMoveSceneUp_Click" Content="▲" Style="{StaticResource ObsDockToolButtonStyle}" ToolTip="Monter"/>
                             <Button x:Name="BtnMoveSceneDown" Click="BtnMoveSceneDown_Click" Content="▼" Style="{StaticResource ObsDockToolButtonStyle}" ToolTip="Descendre"/>
                         </StackPanel>
@@ -495,7 +496,7 @@
             </Border>
 
             <!-- DOCK 3 : MÉLANGEUR AUDIO -->
-            <Border Grid.Column="2" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
+            <Border Grid.Column="2" x:Name="DockMixer" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="26"/> <!-- En-Tête Dock -->
@@ -504,9 +505,14 @@
 
                     <Border Grid.Row="0" Style="{StaticResource ObsDockTitleBarStyle}">
                         <DockPanel>
-                            <Button DockPanel.Dock="Right" Content="⚙" Width="22" Height="18" Margin="0,0,6,0"
-                                    Click="MenuAdvancedAudio_Click" ToolTip="Propriétés audio avancées"
-                                    Background="Transparent" BorderThickness="0" Foreground="{StaticResource ObsTextPrimary}" Cursor="Hand"/>
+                            <StackPanel DockPanel.Dock="Right" Orientation="Horizontal" VerticalAlignment="Center" Margin="0,0,4,0">
+                                <Button Content="+" Width="22" Height="20" Margin="0,0,4,0"
+                                        Click="BtnAddAudioTrackFromSource_Click" ToolTip="Ajouter une piste audio depuis les sources"
+                                        Style="{StaticResource ObsDockToolButtonStyle}"/>
+                                <Button Content="⚙" Width="22" Height="20"
+                                        Click="MenuAdvancedAudio_Click" ToolTip="Propriétés audio avancées"
+                                        Style="{StaticResource ObsDockToolButtonStyle}"/>
+                            </StackPanel>
                             <TextBlock Text="Mélangeur audio" Style="{StaticResource ObsDockHeaderStyle}"/>
                         </DockPanel>
                     </Border>
@@ -536,9 +542,15 @@
                                                 <RowDefinition Height="*"/>
                                                 <RowDefinition Height="22"/>
                                             </Grid.RowDefinitions>
-                                            <TextBlock Text="{Binding Name}" FontSize="10" FontWeight="SemiBold"
-                                                       Foreground="{StaticResource ObsTextPrimary}"
-                                                       TextTrimming="CharacterEllipsis" HorizontalAlignment="Center"/>
+                                            <DockPanel Grid.Row="0">
+                                                <Button DockPanel.Dock="Right" Content="×" Click="MixerRemove_Click" Tag="{Binding}"
+                                                        Width="16" Height="16" FontSize="10" Padding="0"
+                                                        Background="Transparent" BorderThickness="0" Foreground="#94A3B8" Cursor="Hand"
+                                                        ToolTip="Retirer cette piste audio du mélangeur"/>
+                                                <TextBlock Text="{Binding Name}" FontSize="10" FontWeight="SemiBold"
+                                                           Foreground="{StaticResource ObsTextPrimary}"
+                                                           TextTrimming="CharacterEllipsis" HorizontalAlignment="Center" VerticalAlignment="Center"/>
+                                            </DockPanel>
                                             <TextBlock Grid.Row="1" Text="{Binding DbText}" FontSize="9"
                                                        Foreground="{StaticResource ObsTextSecondary}"/>
                                             <Grid Grid.Row="2" Margin="0,2">
@@ -575,7 +587,7 @@
             </Border>
 
             <!-- DOCK 4 : TRANSITIONS DE SCÈNE -->
-            <Border Grid.Column="3" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
+            <Border Grid.Column="3" x:Name="DockTransitions" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="26"/> <!-- En-Tête Dock -->
@@ -605,7 +617,7 @@
             </Border>
 
             <!-- DOCK 5 : COMMANDES OBS STUDIO (COLONNE OFFICIELLE) -->
-            <Border Grid.Column="4" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
+            <Border Grid.Column="4" x:Name="DockCommands" Background="{StaticResource ObsDockSurface}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1" CornerRadius="3" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="26"/> <!-- En-Tête Dock -->
@@ -631,7 +643,7 @@
         <!-- ======================================================== -->
         <!-- 3. BARRE D'ÉTAT INFÉRIEURE OFFICIELLE OBS STUDIO          -->
         <!-- ======================================================== -->
-        <Border Grid.Row="3" Background="{StaticResource ObsHeaderBackground}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="0,1,0,0">
+        <Border Grid.Row="3" x:Name="StatusBarBorder" Background="{StaticResource ObsHeaderBackground}" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="0,1,0,0">
             <DockPanel Margin="10,0" LastChildFill="True">
                 <!-- Statut Réseau Gauche (Carré vert santé réseau OBS) -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">

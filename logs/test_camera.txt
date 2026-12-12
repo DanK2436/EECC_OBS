@@ -1,0 +1,15 @@
+00:00 +0: loading /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/pairing_payload_test.dart
+00:00 +0: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/pairing_payload_test.dart: accepts a real pairing payload and keeps the studio name
+00:00 +1: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/pairing_payload_test.dart: rejects expired, invalid, demo and public addresses
+00:00 +2: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/pairing_payload_test.dart: reconnect policy retries only a confirmed session and stops on refusal
+00:00 +3: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/pairing_payload_test.dart: local address text does not claim the studio is reachable
+00:00 +4: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/webrtc_signaling_test.dart: WebRTC signaling messages are correctly sent and received over control WebSocket
+00:00 +5: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/webrtc_stream_service_test.dart: WebrtcCameraStreamService Tests SDP Munging injects high bitrate constraint for 16K HD / 300 FPS broadcast
+00:00 +6: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/webrtc_stream_service_test.dart: WebrtcCameraStreamService Tests Initial transport state is idle and metrics are zeroed
+00:00 +7: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:01 +8: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:01 +9: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:01 +10: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:01 +11: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:02 +12: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:18 +13: All tests passed!

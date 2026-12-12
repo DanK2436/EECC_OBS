@@ -1,9 +1,0 @@
-Les utilisateurs ne crées pas de comptes, il doit y avoir la possibilité de se créer un compte lorsqu'on arrive sur l'application et dès qu'on se connecte ce dernier aura un mécanisme qui permettra de ne plus demandé de code à la nouvelle connexion.
-
-Les utilisateurs crée leurs comptes et reçois un OTP à valider avant que leurs comptes soient complets. 
-
-Les identifiants admin doivent rester dans supabase et même lorsque l'email d'envoi d'OTP sera configurer il doit loger dans supabase, jamais dans le code de l'application ou logiciel.
-
-L'admin va voir les utilisateurs inscrit avec des graphiques et histogrammes, les vues et commentaires pour chaque lives, podcast, audio ou résumé en texte.
-
-Les utilisateurs peuvent se partager les contenus de l'applications ( ex : Live, Podcast, Audio, Texte) grâce à un bouton déjà intégré et si la personne n'a pas d'application ce dernier ça doit lui renvoyé vers un site web en HTML, CSS et JS où il doit téléchargé l'application android ou iOS qui va être ajouter depuis leurs liens de stores.

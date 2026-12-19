@@ -1089,6 +1089,10 @@ public sealed class CameraServer : IDisposable
             }
 
             await WriteAsciiAsync(stream, "HTTP/1.1 200 OK\r\nContent-Type: multipart/x-mixed-replace; boundary=--eecc_boundary_frame\r\nAccess-Control-Allow-Origin: *\r\nCache-Control: no-cache, no-store\r\n\r\n", cancellationToken);
+            // Cadence régulière (~30 i/s). Avant : la même image repartait toutes les 2 ms,
+            // ce qui saturait l'encodeur du relais EECC TV et faisait dériver le direct.
+            var pacing = System.Diagnostics.Stopwatch.StartNew();
+            long sentFrames = 0;
             while (!cancellationToken.IsCancellationRequested && _isRunning && IsStreaming)
             {
                 var frame = OnAirFrameBytes;
@@ -1099,9 +1103,21 @@ public sealed class CameraServer : IDisposable
                     await stream.WriteAsync(frame, cancellationToken);
                     await WriteAsciiAsync(stream, "\r\n", cancellationToken);
                     await stream.FlushAsync(cancellationToken);
+                    sentFrames++;
+                    var wait = sentFrames * 1000 / 30 - pacing.ElapsedMilliseconds;
+                    if (wait < -500)
+                    {
+                        // Gros retard (machine chargée) : on repart de maintenant au lieu de rattraper en rafale.
+                        pacing.Restart();
+                        sentFrames = 0;
+                        wait = 33;
+                    }
+                    await Task.Delay((int)Math.Clamp(wait, 1, 100), cancellationToken);
                 }
-
-                await Task.Delay(frame == null ? 40 : 2, cancellationToken);
+                else
+                {
+                    await Task.Delay(40, cancellationToken);
+                }
             }
 
             return;

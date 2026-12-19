@@ -3,8 +3,8 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 
 import '../constants/colors.dart';
+import '../constants/typography.dart';
 import '../pairing/local_network.dart';
-import '../pairing/studio_link_phase.dart';
 import 'camera_active_screen.dart';
 import 'manual_connect_dialog.dart';
 import 'qr_scanner_screen.dart';
@@ -42,103 +42,105 @@ class _CamHomeScreenState extends State<CamHomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    const steps = [
+      'Sur le PC, ouvrez EECC Studio.',
+      'Cliquez sur « Connecter un téléphone » : un QR s\'affiche.',
+      'Scannez-le, puis vérifiez le nom du Studio.',
+      'L\'image part seulement quand la régie a confirmé la liaison.',
+    ];
+
     return Scaffold(
       backgroundColor: EeccCamColors.background,
       appBar: AppBar(
-        backgroundColor: Colors.transparent,
-        title: const Text('EECC Caméra', style: TextStyle(fontWeight: FontWeight.bold, color: Colors.white)),
-      ),
-      body: SingleChildScrollView(
-        padding: const EdgeInsets.all(20),
-        child: Column(
-          crossAxisAlignment: CrossAxisAlignment.start,
+        title: Row(
           children: [
-            Container(
-              padding: const EdgeInsets.all(16),
-              decoration: BoxDecoration(
-                color: EeccCamColors.surface,
-                borderRadius: BorderRadius.circular(16),
-                border: Border.all(color: Colors.white10),
-              ),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  const Icon(Icons.link_off, color: Colors.white70, size: 28),
-                  const SizedBox(width: 14),
-                  Expanded(
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          StudioLinkLabels.disconnected,
-                          style: const TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 16),
-                        ),
-                        const SizedBox(height: 4),
-                        const Text(
-                          'Aucune session avec EECC Studio.',
-                          style: TextStyle(color: Colors.white, fontSize: 13),
-                        ),
-                        const SizedBox(height: 4),
-                        Text(_addressLine, style: const TextStyle(color: EeccCamColors.textSecondary, fontSize: 12)),
-                      ],
-                    ),
+            Image.asset('assets/images/logo.png', width: 30, height: 30, errorBuilder: (_, __, ___) => const SizedBox()),
+            const SizedBox(width: 10),
+            const Text('EECC Caméra'),
+          ],
+        ),
+      ),
+      body: SafeArea(
+        child: ListView(
+          padding: const EdgeInsets.fromLTRB(20, 12, 20, 28),
+          children: [
+            // État de la liaison : un mot, puis l'adresse du téléphone.
+            Row(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Container(
+                  width: 14,
+                  height: 14,
+                  margin: const EdgeInsets.only(top: 5),
+                  decoration: const BoxDecoration(color: EeccCamColors.tallyStandby, shape: BoxShape.circle),
+                ),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text('Pas encore relié à la régie', style: CamType.ui(size: 22, weight: FontWeight.w700, height: 1.25)),
+                      const SizedBox(height: 6),
+                      Text(_addressLine, style: CamType.caption()),
+                    ],
                   ),
-                ],
-              ),
-            ),
-            const SizedBox(height: 30),
-            SizedBox(
-              width: double.infinity,
-              height: 56,
-              child: ElevatedButton.icon(
-                style: ElevatedButton.styleFrom(backgroundColor: EeccCamColors.primary),
-                icon: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white),
-                label: const Text('Scanner le QR Code EECC Studio', style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold)),
-                onPressed: () async {
-                  final proceed = await showDialog<bool>(
-                    context: context,
-                    builder: (context) => AlertDialog(
-                      backgroundColor: EeccCamColors.surface,
-                      title: const Text('Caméra et réseau local', style: TextStyle(color: Colors.white)),
-                      content: const Text(
-                        'Le scan demande l\'autorisation caméra. La liaison utilise ensuite le Wi-Fi local. '
-                        'Le même réseau ne garantit pas l\'accès si le point d\'accès isole les appareils ou si le pare-feu du PC bloque le port.',
-                        style: TextStyle(color: Colors.white70),
-                      ),
-                      actions: [
-                        TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
-                        ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Continuer')),
-                      ],
-                    ),
-                  );
-                  if (proceed == true && context.mounted) {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => const QrScannerScreen()));
-                  }
-                },
-              ),
-            ),
-            const SizedBox(height: 12),
-            SizedBox(
-              width: double.infinity,
-              height: 50,
-              child: OutlinedButton.icon(
-                icon: const Icon(Icons.paste_rounded, color: Colors.white70),
-                label: const Text('Coller le code copié dans Studio', style: TextStyle(color: Colors.white70)),
-                onPressed: () {
-                  ManualConnectDialog.show(context, (config) {
-                    Navigator.push(context, MaterialPageRoute(builder: (context) => CameraActiveScreen(config: config)));
-                  });
-                },
-              ),
+                ),
+              ],
             ),
             const SizedBox(height: 28),
-            const Text(
-              '1. Ouvrez EECC Studio sur le PC.\n'
-              '2. Affichez le QR « Connecter un téléphone ».\n'
-              '3. Scannez-le et confirmez le nom du Studio.\n'
-              '4. L\'image n\'est envoyée qu\'après l\'accusé de réception de la régie.',
-              style: TextStyle(color: EeccCamColors.textSecondary, height: 1.4),
+            ElevatedButton.icon(
+              style: ElevatedButton.styleFrom(minimumSize: const Size.fromHeight(56)),
+              icon: const Icon(Icons.qr_code_scanner_rounded),
+              label: const Text('Scanner le QR de la régie'),
+              onPressed: () async {
+                final proceed = await showDialog<bool>(
+                  context: context,
+                  builder: (context) => AlertDialog(
+                    title: const Text('Avant de scanner'),
+                    content: const Text(
+                      'Le téléphone va demander l\'accès à la caméra. Il doit être sur le même Wi-Fi que le PC de la régie. '
+                      'Si la liaison échoue, le point d\'accès isole peut-être les appareils, ou le pare-feu du PC bloque la connexion.',
+                    ),
+                    actions: [
+                      TextButton(onPressed: () => Navigator.pop(context, false), child: const Text('Annuler')),
+                      ElevatedButton(onPressed: () => Navigator.pop(context, true), child: const Text('Scanner')),
+                    ],
+                  ),
+                );
+                if (proceed == true && context.mounted) {
+                  Navigator.push(context, MaterialPageRoute(builder: (context) => const QrScannerScreen()));
+                }
+              },
             ),
+            const SizedBox(height: 12),
+            OutlinedButton.icon(
+              style: OutlinedButton.styleFrom(minimumSize: const Size.fromHeight(52)),
+              icon: const Icon(Icons.content_paste_rounded),
+              label: const Text('Coller le code de connexion'),
+              onPressed: () {
+                ManualConnectDialog.show(context, (config) {
+                  Navigator.push(context, MaterialPageRoute(builder: (context) => CameraActiveScreen(config: config)));
+                });
+              },
+            ),
+            const SizedBox(height: 32),
+            Text('Comment se connecter', style: CamType.ui(size: 15, weight: FontWeight.w700)),
+            const SizedBox(height: 12),
+            // Une vraie suite d'étapes : la numérotation est justifiée.
+            for (var i = 0; i < steps.length; i++)
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: Row(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    SizedBox(
+                      width: 28,
+                      child: Text('${i + 1}', style: CamType.figures(size: 15, color: EeccCamColors.primaryLight)),
+                    ),
+                    Expanded(child: Text(steps[i], style: CamType.ui(size: 15, color: EeccCamColors.textSecondary, height: 1.45))),
+                  ],
+                ),
+              ),
           ],
         ),
       ),

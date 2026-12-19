@@ -1,3 +1,0 @@
-- Les lives affichent dans l'application même si le logiciel n'a pas encore lancer le live en plus de cela si tu clique sur ce dernier le live affiche un écran noir.
-
-- Les contenus poster côté logiciel ne s'affichent pas dans l'application.

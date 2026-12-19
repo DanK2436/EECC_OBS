@@ -14,6 +14,11 @@ on:
         required: false
         type: boolean
         default: false
+      release_tag:
+        description: 'Version de la Release manuelle (ex. v1.2.0) — obligatoire si la case ci-dessus est cochée'
+        required: false
+        type: string
+        default: ''
 
 permissions:
   contents: write
@@ -212,6 +217,9 @@ jobs:
         working-directory: apps/tv_mobile
         run: flutter pub get
 
+      # Abaisse à 21 la version minimale des PLUGINS (pas des applications).
+      # Les apps fixent la leur (TV : 24 pour flutter_tts, Caméra : 21) : un plugin
+      # peut avoir un minimum plus bas que l'app, jamais plus haut.
       - name: Patch Cached Gradle Plugins
         run: |
           find /home/runner/.pub-cache -name "build.gradle" -exec sed -i 's/flutter\.compileSdkVersion/35/g; s/flutter\.minSdkVersion/21/g; s/flutter\.targetSdkVersion/35/g' {} + || true
@@ -272,6 +280,9 @@ jobs:
         working-directory: apps/camera_mobile
         run: flutter pub get
 
+      # Abaisse à 21 la version minimale des PLUGINS (pas des applications).
+      # Les apps fixent la leur (TV : 24 pour flutter_tts, Caméra : 21) : un plugin
+      # peut avoir un minimum plus bas que l'app, jamais plus haut.
       - name: Patch Cached Gradle Plugins
         run: |
           find /home/runner/.pub-cache -name "build.gradle" -exec sed -i 's/flutter\.compileSdkVersion/35/g; s/flutter\.minSdkVersion/21/g; s/flutter\.targetSdkVersion/35/g' {} + || true
@@ -305,44 +316,29 @@ jobs:
           path: apps/camera_mobile/build/app/outputs/flutter-apk/EECC_Camera_Release.apk
 
   # ========================================================
-  # 4. BUILD EECC WEB PORTAL / SHARE WEB
+  # 4. PAGE DE PARTAGE WEB + CONTRÔLE SUPABASE
+  # Le site vitrine et la console d'administration de la spécification
+  # n'existent pas encore dans le dépôt : seule apps/share_web est empaquetée.
   # ========================================================
-  build-web-portal:
-    name: Build Web Portal & Share Page
+  build-share-web:
+    name: Share Page & Supabase checks
     runs-on: ubuntu-latest
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Setup Node.js
-        if: hashFiles('apps/web_portal/package.json') != ''
-        uses: actions/setup-node@v4
-        with:
-          node-version: 20
+      - name: Check supabase/deploy_all.sql matches the migrations
+        shell: pwsh
+        run: ./scripts/build_deploy_all.ps1 -Check
 
-      - name: Build Next.js Web Portal (si présent)
-        if: hashFiles('apps/web_portal/package.json') != ''
-        working-directory: apps/web_portal
-        env:
-          NEXT_PUBLIC_SUPABASE_URL: ${{ secrets.NEXT_PUBLIC_SUPABASE_URL || 'https://rwojdiomftillhsamjal.supabase.co' }}
-          NEXT_PUBLIC_SUPABASE_ANON_KEY: ${{ secrets.NEXT_PUBLIC_SUPABASE_ANON_KEY || 'sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb' }}
-        run: |
-          npm install
-          npm run build
+      - name: Package Share Page (HTML/CSS/JS)
+        run: tar -czf eecc-share-web.tar.gz -C apps/share_web .
 
-      - name: Package Web Build & Share Page (HTML/CSS/JS)
-        run: |
-          if [ -d apps/web_portal/.next ]; then
-            tar -czf web-portal-next.tar.gz --exclude=.next/cache -C apps/web_portal .next
-          else
-            tar -czf web-portal-next.tar.gz -C apps/share_web .
-          fi
-
-      - name: Upload Web Portal / Share Web build
+      - name: Upload Share Page
         uses: actions/upload-artifact@v4
         with:
-          name: EECC_Web_Portal
-          path: web-portal-next.tar.gz
+          name: EECC_Share_Web
+          path: eecc-share-web.tar.gz
           if-no-files-found: error
 
   # ========================================================
@@ -377,10 +373,20 @@ jobs:
   # ========================================================
   create-release:
     name: Publier la Release GitHub
-    needs: [build-studio-windows, build-tv-apk, build-camera-apk, build-web-portal]
-    if: startsWith(github.ref, 'refs/tags/v') || github.event.inputs.create_release == true
+    needs: [build-studio-windows, build-tv-apk, build-camera-apk, build-share-web]
+    if: startsWith(github.ref, 'refs/tags/v') || inputs.create_release == true
     runs-on: ubuntu-latest
+    env:
+      # Tag poussé (v*) ; sinon la version saisie au lancement manuel.
+      RELEASE_TAG: ${{ startsWith(github.ref, 'refs/tags/v') && github.ref_name || inputs.release_tag }}
     steps:
+      - name: Check release version
+        run: |
+          if [[ ! "$RELEASE_TAG" =~ ^v[0-9] ]]; then
+            echo "::error::Version de Release invalide ('$RELEASE_TAG'). Saisir par exemple v1.2.0 dans release_tag."
+            exit 1
+          fi
+
       - name: Checkout repository
         uses: actions/checkout@v4
 
@@ -411,8 +417,9 @@ jobs:
       - name: Publish Official GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          tag_name: ${{ github.ref_name || 'v1.0.0' }}
-          name: "EECC Écosystème ${{ github.ref_name || 'v1.0.0' }} — Suite Officielle Broadcast & Mobile"
+          tag_name: ${{ env.RELEASE_TAG }}
+          target_commitish: ${{ github.sha }}
+          name: "EECC Écosystème ${{ env.RELEASE_TAG }} — Suite Officielle Broadcast & Mobile"
           body: |
             ## 🌟 EECC Écosystème Numérique — Version Officielle
 
@@ -439,7 +446,7 @@ jobs:
     name: Publier les logs de build et de tests
     runs-on: ubuntu-latest
     if: always()
-    needs: [build-studio-windows, build-tv-apk, build-camera-apk, build-web-portal]
+    needs: [build-studio-windows, build-tv-apk, build-camera-apk, build-share-web]
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4

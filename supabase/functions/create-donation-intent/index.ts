@@ -1,7 +1,7 @@
 // ==============================================================================
 // EECC Ecosystem - Edge Function : create-donation-intent
 // Création sécurisée d'intention de don Maishapay :
-//   - Devises : USD ($), GBP (£), XAF / FCFA, CDF (FC)
+//   - Devises : USD ($), GBP (£), FCFA (XAF), FC (CDF)
 //   - Canaux : Mobile Money Push USSD (M-Pesa, Airtel Money, Orange Money, Afrimoney)
 //              et Carte Bancaire (Checkout officiel Maishapay)
 // ==============================================================================
@@ -14,7 +14,12 @@ const corsHeaders = {
   "Access-Control-Allow-Headers": "authorization, x-client-info, apikey, content-type",
 };
 
-function normalizeCurrency(input?: string): { dbCurrency: string; apiCurrency: string } {
+// dbCurrency : libellé stocké (lu par EECC TV et EECC Studio).
+// apiCurrency : code ISO 4217 envoyé à Maishapay.
+// "FCFA" désigne ici le franc CFA d'Afrique centrale (XAF). Le franc CFA
+// d'Afrique de l'Ouest (XOF) est une autre monnaie : il est refusé plutôt que
+// confondu. Une devise inconnue est refusée au lieu de devenir des dollars.
+function normalizeCurrency(input?: string): { dbCurrency: string; apiCurrency: string } | null {
   const c = (input || "USD").trim().toUpperCase();
   switch (c) {
     case "£":
@@ -22,15 +27,15 @@ function normalizeCurrency(input?: string): { dbCurrency: string; apiCurrency: s
       return { dbCurrency: "GBP", apiCurrency: "GBP" };
     case "FCFA":
     case "XAF":
-    case "XOF":
-      return { dbCurrency: "FCFA", apiCurrency: "FCFA" };
+      return { dbCurrency: "FCFA", apiCurrency: "XAF" };
     case "FC":
     case "CDF":
       return { dbCurrency: "FC", apiCurrency: "CDF" };
     case "$":
     case "USD":
-    default:
       return { dbCurrency: "USD", apiCurrency: "USD" };
+    default:
+      return null;
   }
 }
 
@@ -124,7 +129,14 @@ serve(async (req) => {
       });
     }
 
-    const { dbCurrency, apiCurrency } = normalizeCurrency(currency);
+    const normalized = normalizeCurrency(currency);
+    if (!normalized) {
+      return new Response(
+        JSON.stringify({ error: "Devise non prise en charge (USD, GBP, FCFA, FC)." }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
+    const { dbCurrency, apiCurrency } = normalized;
     const { dbMethod, channelLabel, maishapayProvider } = normalizeMethodAndProvider(
       method,
       payment_channel

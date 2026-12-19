@@ -28,7 +28,7 @@
         <Border Grid.Row="1" Background="#32373C" BorderBrush="#22262B" BorderThickness="1" CornerRadius="10" Padding="16">
             <ScrollViewer VerticalScrollBarVisibility="Auto">
                 <StackPanel>
-                    <TextBlock Text="ÉGLISE ÉVANGÉLIQUE LES COHÉRITIERS DU CHRIST" FontWeight="Black" Foreground="#F4F6F8" FontSize="13" Margin="0,0,0,8"/>
+                    <TextBlock Text="Église Évangélique les Cohéritiers du Christ" FontWeight="SemiBold" Foreground="#F4F6F8" FontSize="13" Margin="0,0,0,8"/>
                     <TextBlock Text="EECC Studio est l'outil officiel de régie audiovisuelle de l'Église Évangélique les Cohéritiers du Christ (EECC)." Foreground="#D5DBE1" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,10" LineHeight="18"/>
                     <TextBlock Text="Développé pour garantir une captation et une diffusion fluide des cultes, séminaires et louanges, avec liaison sans fil vers les caméras mobiles EECC Caméra et diffusion directe vers les téléviseurs et smartphones EECC TV." Foreground="#C5CCD3" FontSize="11" TextWrapping="Wrap" LineHeight="16"/>
                     <Separator Background="#22262B" Margin="0,12"/>

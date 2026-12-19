@@ -79,8 +79,6 @@ serve(async (req) => {
     const brevoApiKey = Deno.env.get("BREVO_API_KEY");
     const envSenderEmail = Deno.env.get("BREVO_SENDER_EMAIL");
     const senderName = Deno.env.get("BREVO_SENDER_NAME") || "Sécurité EECC";
-    const DEFAULT_VERIFIED_SENDER = "noreply@eecc-eglise.org";
-
     if (!brevoApiKey) {
       throw new Error("BREVO_API_KEY non configurée sur le serveur Supabase.");
     }
@@ -113,8 +111,37 @@ serve(async (req) => {
       .eq("id", 1)
       .maybeSingle();
 
-    // L'adresse d'expéditeur est définie directement côté Supabase (secret ou défaut vérifié)
-    const senderEmail = (envSenderEmail || settings?.sender_email || DEFAULT_VERIFIED_SENDER).trim();
+    // L'adresse d'expéditeur reste dans Supabase (secret BREVO_SENDER_EMAIL ou
+    // treasury_settings.sender_email), jamais dans le code des applications.
+    // Elle doit être un expéditeur validé dans le compte Brevo, sinon Brevo refuse l'envoi.
+    const senderEmail = (envSenderEmail || settings?.sender_email || "").trim();
+    if (!senderEmail) {
+      return new Response(
+        JSON.stringify({
+          error: "Expéditeur Brevo non configuré : renseignez le secret BREVO_SENDER_EMAIL " +
+            "ou treasury_settings.sender_email dans Supabase (adresse validée dans Brevo).",
+        }),
+        { status: 500, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
+    // Message d'erreur Brevo lisible (ne contient aucun secret) pour savoir quoi corriger.
+    const brevoFailure = (label: string, errorText?: string) => {
+      let detail = "";
+      try {
+        const parsed = JSON.parse(errorText || "{}");
+        detail = parsed.message || parsed.code || "";
+      } catch {
+        detail = (errorText || "").slice(0, 200);
+      }
+      return new Response(
+        JSON.stringify({
+          error: `${label}${detail ? ` (Brevo : ${detail})` : ""}. Vérifiez la clé BREVO_API_KEY ` +
+            `et que l'expéditeur ${maskEmail(senderEmail)} est validé dans Brevo.`,
+        }),
+        { status: 502, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    };
 
     const validityMinutes = settings?.otp_validity_minutes || 10;
     const otp = generateSecure5CharOtp();
@@ -163,10 +190,7 @@ serve(async (req) => {
 
       if (!emailResult.ok) {
         console.error("Erreur API Brevo (registration):", emailResult.errorText);
-        return new Response(JSON.stringify({ error: "Échec d'envoi de l'e-mail de confirmation" }), {
-          status: 502,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return brevoFailure("Échec d'envoi de l'e-mail de confirmation", emailResult.errorText);
       }
 
       return new Response(
@@ -181,14 +205,16 @@ serve(async (req) => {
     }
 
     // Pour withdrawal et admin_login : rôle trésorier ou admin obligatoire
-    const { data: userRole } = await supabaseClient
+    // .limit(1) et non .maybeSingle() : un compte peut avoir les deux rôles
+    // (admin ET trésorier), ce qui faisait échouer maybeSingle() et refuser l'accès.
+    const { data: userRoles } = await supabaseClient
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
       .in("role", ["treasurer", "admin"])
-      .maybeSingle();
+      .limit(1);
 
-    if (!userRole) {
+    if (!userRoles || userRoles.length === 0) {
       return new Response(JSON.stringify({ error: "Permissions insuffisantes (Rôle Admin ou Trésorier requis)" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -239,10 +265,7 @@ serve(async (req) => {
 
       if (!emailResult.ok) {
         console.error("Erreur API Brevo (admin_login):", emailResult.errorText);
-        return new Response(JSON.stringify({ error: "Échec d'envoi du code OTP administrateur" }), {
-          status: 502,
-          headers: { ...corsHeaders, "Content-Type": "application/json" },
-        });
+        return brevoFailure("Échec d'envoi du code OTP administrateur", emailResult.errorText);
       }
 
       await supabaseClient.rpc("log_audit_event", {
@@ -332,10 +355,7 @@ serve(async (req) => {
 
     if (!emailResult.ok) {
       console.error("Erreur API Brevo:", emailResult.errorText);
-      return new Response(JSON.stringify({ error: "Échec d'envoi de l'e-mail de confirmation" }), {
-        status: 502,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+      return brevoFailure("Échec d'envoi de l'e-mail de confirmation", emailResult.errorText);
     }
 
     await supabaseClient.rpc("log_audit_event", {

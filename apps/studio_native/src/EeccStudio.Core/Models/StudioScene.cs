@@ -83,6 +83,18 @@ namespace EeccStudio.Core.Models
         public string MotionPresetId { get; set; } = string.Empty;
         public string ShapePresetId { get; set; } = string.Empty;
         public string TickerTemplateId { get; set; } = string.Empty;
+
+        /// <summary>Animation de sortie (jouée à « Retirer ») ; vide = sortie miroir de l'entrée.</summary>
+        public string ExitMotionPresetId { get; set; } = string.Empty;
+
+        /// <summary>Texte dynamique : "" (aucun), "clock", "countdown" ou "stopwatch".</summary>
+        public string DynamicKind { get; set; } = string.Empty;
+        public bool ClockShowSeconds { get; set; }
+        /// <summary>Heure locale visée par le compte à rebours.</summary>
+        public DateTime? CountdownTarget { get; set; }
+        /// <summary>Départ du chronomètre (posé à « Afficher à l'écran »).</summary>
+        public DateTime? StopwatchStartedAt { get; set; }
+
         public double XPercent { get; set; }
         public double YPercent { get; set; }
         public double WidthPercent { get; set; }
@@ -116,6 +128,11 @@ namespace EeccStudio.Core.Models
             MotionPresetId = MotionPresetId,
             ShapePresetId = ShapePresetId,
             TickerTemplateId = TickerTemplateId,
+            ExitMotionPresetId = ExitMotionPresetId,
+            DynamicKind = DynamicKind,
+            ClockShowSeconds = ClockShowSeconds,
+            CountdownTarget = CountdownTarget,
+            StopwatchStartedAt = StopwatchStartedAt,
             XPercent = XPercent,
             YPercent = YPercent,
             WidthPercent = WidthPercent,

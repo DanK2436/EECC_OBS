@@ -6,7 +6,7 @@
         MinHeight="360" MinWidth="640"
         Background="#202225"
         WindowStartupLocation="CenterOwner"
-        FontFamily="Segoe UI">
+        FontFamily="Bahnschrift, Segoe UI">
     <DockPanel Margin="12">
         <TextBlock DockPanel.Dock="Top" Text="Mixage du programme. L'écoute seule retire la piste de l'antenne. Le délai aligne l'image et le son."
                    Foreground="#8E9297" TextWrapping="Wrap" Margin="0,0,0,10"/>

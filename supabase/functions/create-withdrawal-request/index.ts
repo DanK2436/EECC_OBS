@@ -50,14 +50,15 @@ serve(async (req) => {
     }
 
     // Vérifier les permissions du rôle (Trésorier ou Admin)
-    const { data: userRole } = await supabaseClient
+    // .limit(1) : un compte peut être admin ET trésorier (deux lignes).
+    const { data: userRoles } = await supabaseClient
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
       .in("role", ["treasurer", "admin"])
-      .single();
+      .limit(1);
 
-    if (!userRole) {
+    if (!userRoles || userRoles.length === 0) {
       return new Response(JSON.stringify({ error: "Permissions insuffisantes (Rôle Trésorier requis)" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -73,24 +74,54 @@ serve(async (req) => {
       destination_provider,
     } = await req.json();
 
-    if (!amount_gross || amount_gross <= 0) {
-      return new Response(JSON.stringify({ error: "Montant brut invalide" }), {
+    const badRequest = (message: string, extra: Record<string, unknown> = {}) =>
+      new Response(JSON.stringify({ error: message, ...extra }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
       });
+
+    // Montants recalculés côté serveur, en centimes, pour ne pas dépendre du client.
+    const grossCents = Math.round(Number(amount_gross) * 100);
+    const feeCents = Math.round(Number(fee ?? 0) * 100);
+
+    if (!Number.isFinite(grossCents) || grossCents <= 0) {
+      return badRequest("Montant brut invalide");
+    }
+    if (!Number.isFinite(feeCents) || feeCents < 0 || feeCents >= grossCents) {
+      return badRequest("Frais invalides (ils doivent être positifs et inférieurs au montant brut)");
     }
 
-    if (!amount_net || amount_net <= 0) {
-      return new Response(JSON.stringify({ error: "Montant net invalide" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
-      });
+    const netCents = grossCents - feeCents;
+    if (amount_net !== undefined && amount_net !== null &&
+        Math.round(Number(amount_net) * 100) !== netCents) {
+      return badRequest("Montant net incohérent : il doit être égal au brut moins les frais");
+    }
+
+    const grossAmount = grossCents / 100;
+    const feeAmount = feeCents / 100;
+    const netAmount = netCents / 100;
+
+    const withdrawalCurrency = String(currency || "USD").trim().toUpperCase();
+    if (!["USD", "GBP", "FCFA", "FC"].includes(withdrawalCurrency)) {
+      return badRequest("Devise non prise en charge (USD, GBP, FCFA, FC)");
     }
 
     if (!destination_account || !destination_provider) {
-      return new Response(JSON.stringify({ error: "Destination et fournisseur requis" }), {
-        status: 400,
-        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      return badRequest("Destination et fournisseur requis");
+    }
+
+    // Le retrait ne peut pas dépasser les dons confirmés encore disponibles dans cette devise.
+    const { data: available, error: balanceError } = await supabaseClient.rpc(
+      "treasury_available_balance",
+      { p_currency: withdrawalCurrency },
+    );
+    if (balanceError) throw balanceError;
+
+    const availableCents = Math.round(Number(available ?? 0) * 100);
+    if (grossCents > availableCents) {
+      return badRequest("Solde insuffisant pour ce retrait", {
+        available: availableCents / 100,
+        currency: withdrawalCurrency,
       });
     }
 
@@ -101,10 +132,10 @@ serve(async (req) => {
       .insert({
         reference,
         requested_by: user.id,
-        amount_gross,
-        fee: fee || 0,
-        amount_net,
-        currency: currency || "USD",
+        amount_gross: grossAmount,
+        fee: feeAmount,
+        amount_net: netAmount,
+        currency: withdrawalCurrency,
         destination_account,
         destination_provider,
         status: "draft",
@@ -122,9 +153,10 @@ serve(async (req) => {
       p_entity_id: withdrawal.id,
       p_metadata: {
         reference: withdrawal.reference,
-        amount_gross,
-        amount_net,
-        currency,
+        amount_gross: grossAmount,
+        fee: feeAmount,
+        amount_net: netAmount,
+        currency: withdrawalCurrency,
         destination_provider,
       },
     });
@@ -136,9 +168,10 @@ serve(async (req) => {
           id: withdrawal.id,
           reference: withdrawal.reference,
           status: withdrawal.status,
-          amount_gross,
-          amount_net,
-          currency,
+          amount_gross: grossAmount,
+          fee: feeAmount,
+          amount_net: netAmount,
+          currency: withdrawalCurrency,
         },
       }),
       {

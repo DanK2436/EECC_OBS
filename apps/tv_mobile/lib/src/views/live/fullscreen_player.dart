@@ -56,6 +56,8 @@ class _ProgramFullscreenPageState extends State<ProgramFullscreenPage> {
 
   @override
   void dispose() {
+    _retry?.cancel();
+    _video?.removeListener(_watchVideo);
     _chewie?.dispose();
     _video?.dispose();
     SystemChrome.setPreferredOrientations([DeviceOrientation.portraitUp]);
@@ -63,21 +65,58 @@ class _ProgramFullscreenPageState extends State<ProgramFullscreenPage> {
     super.dispose();
   }
 
+  Timer? _retry;
+  int _attempt = 0;
+
+  void _watchVideo() {
+    final video = _video;
+    if (video == null || !video.value.hasError || _retry?.isActive == true) return;
+    _scheduleRetry();
+  }
+
+  void _scheduleRetry() {
+    final url = widget.videoUrl;
+    if (url == null || !mounted) return;
+    const steps = [1, 2, 4, 8];
+    final delay = Duration(seconds: steps[_attempt.clamp(0, steps.length - 1).toInt()]);
+    _attempt++;
+    _retry?.cancel();
+    _retry = Timer(delay, () {
+      if (!mounted) return;
+      final oldChewie = _chewie;
+      final oldVideo = _video;
+      oldVideo?.removeListener(_watchVideo);
+      setState(() {
+        _chewie = null;
+        _video = null;
+      });
+      oldChewie?.dispose();
+      oldVideo?.dispose();
+      _openVideo(url);
+    });
+  }
+
   Future<void> _openVideo(String url) async {
-    final video = VideoPlayerController.networkUrl(Uri.parse(url));
+    final video = VideoPlayerController.networkUrl(
+      Uri.parse(url),
+      formatHint: url.toLowerCase().contains('.m3u8') ? VideoFormat.hls : null,
+    );
     _video = video;
     try {
       await video.initialize();
       if (!mounted) return;
+      video.addListener(_watchVideo);
+      _attempt = 0;
       final ratio = video.value.aspectRatio == 0 ? 16 / 9 : video.value.aspectRatio;
       _chewie = ChewieController(
         videoPlayerController: video,
         autoPlay: true,
         looping: false,
+        isLive: true,
         aspectRatio: ratio,
         allowFullScreen: false,
         allowMuting: true,
-        allowPlaybackSpeedChanging: true,
+        allowPlaybackSpeedChanging: false,
         showControls: true,
         materialProgressColors: ChewieProgressColors(
           playedColor: EeccColors.liveRed,
@@ -88,7 +127,13 @@ class _ProgramFullscreenPageState extends State<ProgramFullscreenPage> {
       );
       setState(() => _error = null);
     } catch (_) {
-      if (mounted) setState(() => _error = 'Cette vidéo ne peut pas être lue.');
+      if (!mounted) return;
+      // Direct pas encore prêt ou coupure réseau : on réessaie tout seul avant d'abandonner.
+      if (_attempt < 6) {
+        _scheduleRetry();
+      } else {
+        setState(() => _error = 'Le direct ne se charge pas. Vérifiez votre connexion puis réessayez.');
+      }
     }
   }
 
@@ -117,7 +162,7 @@ class _ProgramFullscreenPageState extends State<ProgramFullscreenPage> {
     } else if (_chewie != null) {
       picture = Chewie(controller: _chewie!);
     } else {
-      picture = const Center(child: CircularProgressIndicator(color: EeccColors.liveRed));
+      picture = const Center(child: CircularProgressIndicator(color: Colors.white));
     }
 
     return Scaffold(

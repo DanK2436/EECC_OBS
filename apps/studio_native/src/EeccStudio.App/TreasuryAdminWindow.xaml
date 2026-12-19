@@ -7,7 +7,7 @@
         WindowStartupLocation="CenterOwner"
         Background="#14151C"
         Foreground="#F0F6FC"
-        FontFamily="Segoe UI">
+        FontFamily="Bahnschrift, Segoe UI">
 
     <Window.Resources>
         <Style x:Key="CardBorder" TargetType="Border">
@@ -102,35 +102,35 @@
 
             <TabControl Grid.Row="1">
                 <!-- ONGLET 1 : TABLEAU DE BORD & HISTOGRAMMES -->
-                <TabItem Header="📊 Tableau de bord &amp; Statistiques">
+                <TabItem Header="Tableau de bord">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="12">
                         <StackPanel>
                             <!-- KPI Utilisateurs, Live & Contenus -->
                             <UniformGrid Columns="4" Margin="0,0,0,12">
                                 <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
                                     <StackPanel>
-                                        <TextBlock Text="UTILISATEURS INSCRITS" Foreground="#94A3B8" FontSize="10" FontWeight="Bold"/>
+                                        <TextBlock Text="Membres inscrits" Foreground="#94A3B8" FontSize="12" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="KpiUsers" Text="0" Foreground="#38BDF8" FontSize="26" FontWeight="Black" Margin="0,4,0,2"/>
                                         <TextBlock x:Name="KpiUsersVerified" Text="0 vérifiés OTP" Foreground="#94A3B8" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
                                     <StackPanel>
-                                        <TextBlock Text="AUDIENCE LIVE (24H)" Foreground="#94A3B8" FontSize="10" FontWeight="Bold"/>
+                                        <TextBlock Text="Spectateurs du direct (24 h)" Foreground="#94A3B8" FontSize="12" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="KpiLiveViewers" Text="0" Foreground="#F87171" FontSize="26" FontWeight="Black" Margin="0,4,0,2"/>
                                         <TextBlock Text="Spectateurs uniques" Foreground="#94A3B8" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource CardBorder}" Margin="0,0,8,0">
                                     <StackPanel>
-                                        <TextBlock Text="VUES TOTALES" Foreground="#94A3B8" FontSize="10" FontWeight="Bold"/>
+                                        <TextBlock Text="Vues" Foreground="#94A3B8" FontSize="12" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="KpiTotalViews" Text="0" Foreground="#4ADE80" FontSize="26" FontWeight="Black" Margin="0,4,0,2"/>
                                         <TextBlock Text="Lives, Podcasts, Audios, Textes" Foreground="#94A3B8" FontSize="11"/>
                                     </StackPanel>
                                 </Border>
                                 <Border Style="{StaticResource CardBorder}">
                                     <StackPanel>
-                                        <TextBlock Text="COMMENTAIRES TOTAUX" Foreground="#94A3B8" FontSize="10" FontWeight="Bold"/>
+                                        <TextBlock Text="Commentaires" Foreground="#94A3B8" FontSize="12" FontWeight="SemiBold"/>
                                         <TextBlock x:Name="KpiTotalComments" Text="0" Foreground="#FBBF24" FontSize="26" FontWeight="Black" Margin="0,4,0,2"/>
                                         <TextBlock Text="Interactions communauté" Foreground="#94A3B8" FontSize="11"/>
                                     </StackPanel>
@@ -140,7 +140,7 @@
                             <!-- Soldes Dons Multi-Devises -->
                             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,12">
                                 <StackPanel>
-                                    <TextBlock Text="TOTAUX DES DONS CONFIRMÉS PAR DEVISE ($ · £ · FCFA · FC)" Foreground="#CBD5E1" FontSize="12" FontWeight="Bold" Margin="0,0,0,10"/>
+                                    <TextBlock Text="Dons confirmés, par devise" Foreground="#CBD5E1" FontSize="14" FontWeight="SemiBold" Margin="0,0,0,10"/>
                                     <UniformGrid x:Name="GridCurrencyCards" Columns="4"/>
                                 </StackPanel>
                             </Border>
@@ -154,14 +154,14 @@
 
                                 <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,8,0">
                                     <StackPanel>
-                                        <TextBlock Text="HISTOGRAMME DES INSCRIPTIONS (30 DERNIERS JOURS)" Foreground="#38BDF8" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Inscriptions des 30 derniers jours" Foreground="#38BDF8" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <Canvas x:Name="ChartSignupsCanvas" Height="180" Background="#0D1117"/>
                                     </StackPanel>
                                 </Border>
 
                                 <Border Grid.Column="1" Style="{StaticResource CardBorder}">
                                     <StackPanel>
-                                        <TextBlock Text="HISTOGRAMME VUES (BLEU) vs COMMENTAIRES (OR) PAR TYPE" Foreground="#38BDF8" FontSize="11" FontWeight="Bold" Margin="0,0,0,8"/>
+                                        <TextBlock Text="Vues (bleu) et commentaires (or), par type de contenu" Foreground="#38BDF8" FontSize="13" FontWeight="SemiBold" Margin="0,0,0,8"/>
                                         <Canvas x:Name="ChartContentCanvas" Height="180" Background="#0D1117"/>
                                     </StackPanel>
                                 </Border>
@@ -178,7 +178,7 @@
                                             <ComboBoxItem Content="Capsules audio"/>
                                             <ComboBoxItem Content="Résumés textes"/>
                                         </ComboBox>
-                                        <TextBlock Text="DÉTAIL VUES &amp; COMMENTAIRES PAR CONTENU" Foreground="#CBD5E1" FontSize="12" FontWeight="Bold" VerticalAlignment="Center"/>
+                                        <TextBlock Text="Vues et commentaires, contenu par contenu" Foreground="#CBD5E1" FontSize="14" FontWeight="SemiBold" VerticalAlignment="Center"/>
                                     </DockPanel>
                                     <DataGrid x:Name="GridContentStats" Style="{StaticResource TreasuryGrid}" Height="220">
                                         <DataGrid.Columns>
@@ -195,7 +195,7 @@
                 </TabItem>
 
                 <!-- ONGLET 2 : DONS MAISHAPAY -->
-                <TabItem Header="💰 Dons &amp; Transactions">
+                <TabItem Header="Dons">
                     <Grid Margin="10">
                         <DataGrid x:Name="GridDonations" Style="{StaticResource TreasuryGrid}">
                             <DataGrid.Columns>
@@ -212,7 +212,7 @@
                 </TabItem>
 
                 <!-- ONGLET 3 : AUDIT -->
-                <TabItem Header="🛡️ Journal d'Audit">
+                <TabItem Header="Journal des opérations">
                     <Grid Margin="10">
                         <DataGrid x:Name="GridAuditLogs" Style="{StaticResource TreasuryGrid}">
                             <DataGrid.Columns>
@@ -227,7 +227,7 @@
                 </TabItem>
 
                 <!-- ONGLET 4 : RETRAITS (MOBILE MONEY & CARTE) -->
-                <TabItem Header="🏦 Retraits">
+                <TabItem Header="Retraits">
                     <Grid Margin="12">
                         <Grid.ColumnDefinitions>
                             <ColumnDefinition Width="380"/>
@@ -236,7 +236,7 @@
 
                         <Border Grid.Column="0" Style="{StaticResource CardBorder}" Margin="0,0,12,0">
                             <StackPanel>
-                                <TextBlock Text="NOUVEAU RETRAIT SÉCURISÉ" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,12"/>
+                                <TextBlock Text="Nouveau retrait" FontSize="16" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,12"/>
 
                                 <TextBlock Text="Mode &amp; Opérateur :" Foreground="#CBD5E1" FontSize="12" Margin="0,0,0,4"/>
                                 <ComboBox x:Name="CmbWithdrawProvider" Margin="0,0,0,10">
@@ -274,7 +274,7 @@
 
                         <Border Grid.Column="1" Style="{StaticResource CardBorder}">
                             <DockPanel>
-                                <TextBlock DockPanel.Dock="Top" Text="HISTORIQUE DES RETRAITS" FontSize="13" FontWeight="Bold" Foreground="#CBD5E1" Margin="0,0,0,8"/>
+                                <TextBlock DockPanel.Dock="Top" Text="Retraits passés" FontSize="16" FontWeight="SemiBold" Foreground="#CBD5E1" Margin="0,0,0,8"/>
                                 <DataGrid x:Name="GridWithdrawals" Style="{StaticResource TreasuryGrid}">
                                     <DataGrid.Columns>
                                         <DataGridTextColumn Header="Référence" Binding="{Binding Reference}" Width="140"/>
@@ -291,7 +291,7 @@
                 </TabItem>
 
                 <!-- ONGLET 5 : PARAMÈTRES (OTP EMAIL SUPABASE & LIENS STORES) -->
-                <TabItem Header="⚙️ Paramètres">
+                <TabItem Header="Paramètres">
                     <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="16">
                         <StackPanel MaxWidth="680" HorizontalAlignment="Left">
                             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
@@ -312,7 +312,7 @@
 
                             <Border Style="{StaticResource CardBorder}" Margin="0,0,0,14">
                                 <StackPanel>
-                                    <TextBlock Text="LIENS STORES POUR PARTAGE WEB (ANDROID &amp; iOS)" FontSize="13" FontWeight="Bold" Foreground="#38BDF8" Margin="0,0,0,8"/>
+                                    <TextBlock Text="Liens vers les stores (page de partage web)" FontSize="16" FontWeight="SemiBold" Foreground="#38BDF8" Margin="0,0,0,8"/>
 
                                     <TextBlock Text="Lien Android (Google Play / APK) :" Foreground="#CBD5E1" FontSize="12" Margin="0,0,0,4"/>
                                     <TextBox x:Name="TxtAndroidStoreUrl" Margin="0,0,0,10" Padding="8,6"/>

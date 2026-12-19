@@ -24,4 +24,9 @@
     <Resource Include="Assets\eecc.ico" />
   </ItemGroup>
 
+  <ItemGroup>
+    <!-- Bible Louis Segond 1910 partagée avec l'application EECC TV (verset en 1 clic). -->
+    <None Include="..\..\..\tv_mobile\assets\bible\LSG.json" Link="Assets\Bible\LSG.json" CopyToOutputDirectory="PreserveNewest" CopyToPublishDirectory="PreserveNewest" />
+  </ItemGroup>
+
 </Project>

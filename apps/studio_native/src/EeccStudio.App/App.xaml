@@ -10,6 +10,7 @@
 
             <!-- 1. STYLE GLOBAL CONTEXT MENU & MENUS DÉROULANTS (ZÉRO BLANC) -->
             <Style TargetType="ContextMenu">
+                <Setter Property="FontFamily" Value="Bahnschrift, Segoe UI"/>
                 <Setter Property="Background" Value="#161B22"/>
                 <Setter Property="Foreground" Value="#F0F6FC"/>
                 <Setter Property="BorderBrush" Value="#30363D"/>
@@ -112,12 +113,13 @@
 
             <!-- 4. STYLE INFOBULLES (TOOLTIP) OBS SOMBRE -->
             <Style TargetType="ToolTip">
+                <Setter Property="FontFamily" Value="Bahnschrift, Segoe UI"/>
                 <Setter Property="Background" Value="#161B22"/>
                 <Setter Property="Foreground" Value="#F0F6FC"/>
                 <Setter Property="BorderBrush" Value="#30363D"/>
                 <Setter Property="BorderThickness" Value="1"/>
                 <Setter Property="Padding" Value="8,5"/>
-                <Setter Property="FontSize" Value="11"/>
+                <Setter Property="FontSize" Value="12"/>
             </Style>
 
             <!-- 5. STYLE CHAMPS DE TEXTE & MOTS DE PASSE -->

@@ -11,6 +11,7 @@
   const elTitle = document.getElementById("contentTitle");
   const elMeta = document.getElementById("contentMeta");
   const elMedia = document.getElementById("mediaContainer");
+  const elHero = document.getElementById("heroFrame");
   const elBody = document.getElementById("contentBody");
   const elOpenApp = document.getElementById("btnOpenApp");
   const elAndroid = document.getElementById("btnAndroidStore");
@@ -63,32 +64,36 @@
   async function loadSharedContent() {
     try {
       if (contentType === "live") {
-        elTypeLabel.textContent = "CULTE EN DIRECT";
+        elTypeLabel.textContent = "Culte";
         const rows = await fetchSupabase(
           "/rest/v1/studio_live?select=is_live,title,speaker,theme,playback_url&id=eq.1&limit=1"
         );
         const live = Array.isArray(rows) && rows[0];
         if (live) {
-          elTitle.textContent = live.title || "Culte en direct EECC";
-          elMeta.textContent = [live.speaker, live.theme].filter(Boolean).join(" • ");
+          elTitle.textContent = live.title || "Culte EECC";
+          document.title = elTitle.textContent + " | EECC TV";
+          elMeta.textContent = [live.speaker, live.theme].filter(Boolean).join(", ");
           if (live.is_live) {
             elLiveIndicator.classList.remove("hidden");
+            document.body.classList.add("is-live");
+            elTypeLabel.textContent = "";
             if (live.playback_url && !live.playback_url.includes("127.0.0.1")) {
               const video = document.createElement("video");
               video.controls = true;
               video.playsInline = true;
               video.src = live.playback_url;
               elMedia.appendChild(video);
+              elHero.classList.add("has-media");
             }
           } else {
             elBody.textContent =
-              "Aucun direct n'est actif en ce moment. Ouvrez ou téléchargez EECC TV pour retrouver tous les cultes et replays.";
+              "Le culte n'est pas en direct en ce moment. Ouvrez EECC TV pour revoir les cultes passés.";
             elBody.classList.remove("hidden");
           }
           return;
         }
       } else if (contentType === "podcast" && contentId) {
-        elTypeLabel.textContent = "PODCAST EECC TV";
+        elTypeLabel.textContent = "Prédication à écouter";
         const rows = await fetchSupabase(
           "/rest/v1/sermons?select=title,speaker,theme,podcast_url,summary&id=eq." +
             encodeURIComponent(contentId) +
@@ -97,12 +102,13 @@
         const item = Array.isArray(rows) && rows[0];
         if (item) {
           elTitle.textContent = item.title;
-          elMeta.textContent = [item.speaker, item.theme].filter(Boolean).join(" • ");
+          elMeta.textContent = [item.speaker, item.theme].filter(Boolean).join(", ");
           if (item.podcast_url) {
             const audio = document.createElement("audio");
             audio.controls = true;
             audio.src = item.podcast_url;
             elMedia.appendChild(audio);
+              elHero.classList.add("has-media");
           }
           if (item.summary) {
             elBody.textContent = item.summary;
@@ -111,7 +117,7 @@
           return;
         }
       } else if (contentType === "audio_summary" && contentId) {
-        elTypeLabel.textContent = "CAPSULE AUDIO";
+        elTypeLabel.textContent = "Capsule audio";
         const rows = await fetchSupabase(
           "/rest/v1/audio_summaries?select=title,speaker,description,audio_url&id=eq." +
             encodeURIComponent(contentId) +
@@ -126,6 +132,7 @@
             audio.controls = true;
             audio.src = item.audio_url;
             elMedia.appendChild(audio);
+              elHero.classList.add("has-media");
           }
           if (item.description) {
             elBody.textContent = item.description;
@@ -134,7 +141,7 @@
           return;
         }
       } else if (contentType === "sermon_text" && contentId) {
-        elTypeLabel.textContent = "RÉSUMÉ DE PRÉDICATION";
+        elTypeLabel.textContent = "Texte de prédication";
         const rows = await fetchSupabase(
           "/rest/v1/sermons?select=title,speaker,scripture_refs,summary,full_transcript&id=eq." +
             encodeURIComponent(contentId) +
@@ -143,13 +150,13 @@
         const item = Array.isArray(rows) && rows[0];
         if (item) {
           elTitle.textContent = item.title;
-          elMeta.textContent = [item.speaker, item.scripture_refs].filter(Boolean).join(" • ");
+          elMeta.textContent = [item.speaker, item.scripture_refs].filter(Boolean).join(", ");
           elBody.textContent = item.full_transcript || item.summary || "";
           elBody.classList.remove("hidden");
           return;
         }
       } else if (contentType === "short_video" && contentId) {
-        elTypeLabel.textContent = "CLIP VIDÉO";
+        elTypeLabel.textContent = "Clip vidéo";
         const rows = await fetchSupabase(
           "/rest/v1/short_videos?select=title,speaker,description,video_url&id=eq." +
             encodeURIComponent(contentId) +
@@ -165,6 +172,7 @@
             video.playsInline = true;
             video.src = item.video_url;
             elMedia.appendChild(video);
+              elHero.classList.add("has-media");
           }
           if (item.description) {
             elBody.textContent = item.description;
@@ -174,11 +182,11 @@
         }
       }
 
-      elTitle.textContent = "Rejoignez EECC TV";
-      elMeta.textContent = "Cultes en direct, Bible audio hors-ligne, Podcasts et Enseignements";
+      elTitle.textContent = "Ce contenu n'est plus disponible";
+      elMeta.textContent = "Retrouvez les cultes en direct, la Bible et les prédications dans EECC TV.";
     } catch (err) {
-      elTitle.textContent = "Contenu EECC TV";
-      elMeta.textContent = "Téléchargez l'application EECC TV sur Android ou iOS pour y accéder.";
+      elTitle.textContent = "Le contenu ne se charge pas";
+      elMeta.textContent = "Vérifiez votre connexion, ou ouvrez-le directement dans EECC TV.";
     }
   }
 

@@ -16,6 +16,10 @@ class _AggregatorSpec {
   final Color brandColor;
   final String badgeText;
 
+  /// Logo officiel de l'agrégateur (PNG carré, fond transparent ou blanc).
+  /// Tant que le fichier n'est pas fourni, la pastille de couleur s'affiche.
+  final String logoAsset;
+
   const _AggregatorSpec({
     required this.id,
     required this.label,
@@ -23,7 +27,50 @@ class _AggregatorSpec {
     required this.isCard,
     required this.brandColor,
     required this.badgeText,
+    required this.logoAsset,
   });
+}
+
+/// Logo officiel de l'agrégateur ; pastille de couleur si le fichier manque.
+class _AggregatorLogo extends StatelessWidget {
+  final _AggregatorSpec spec;
+  const _AggregatorLogo({required this.spec});
+
+  Widget _badge() => Container(
+        width: 34,
+        height: 34,
+        decoration: BoxDecoration(
+          color: spec.brandColor,
+          borderRadius: BorderRadius.circular(8),
+        ),
+        alignment: Alignment.center,
+        child: spec.isCard
+            ? const Icon(Icons.credit_card_rounded, color: Colors.white, size: 19)
+            : Text(
+                spec.badgeText,
+                style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13),
+              ),
+      );
+
+  @override
+  Widget build(BuildContext context) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(8),
+      child: Container(
+        width: 34,
+        height: 34,
+        color: Colors.white,
+        child: Image.asset(
+          spec.logoAsset,
+          width: 34,
+          height: 34,
+          fit: BoxFit.contain,
+          semanticLabel: spec.label,
+          errorBuilder: (_, __, ___) => _badge(),
+        ),
+      ),
+    );
+  }
 }
 
 class DonationModal extends StatefulWidget {
@@ -74,6 +121,7 @@ class _DonationModalState extends State<DonationModal> {
       isCard: false,
       brandColor: Color(0xFFE60000),
       badgeText: 'M',
+      logoAsset: 'assets/images/payments/mpesa.png',
     ),
     _AggregatorSpec(
       id: 'Airtel Money',
@@ -82,6 +130,7 @@ class _DonationModalState extends State<DonationModal> {
       isCard: false,
       brandColor: Color(0xFFDC2626),
       badgeText: 'A',
+      logoAsset: 'assets/images/payments/airtel_money.png',
     ),
     _AggregatorSpec(
       id: 'Orange Money',
@@ -90,6 +139,7 @@ class _DonationModalState extends State<DonationModal> {
       isCard: false,
       brandColor: Color(0xFFFF7900),
       badgeText: 'O',
+      logoAsset: 'assets/images/payments/orange_money.png',
     ),
     _AggregatorSpec(
       id: 'Afrimoney',
@@ -98,6 +148,7 @@ class _DonationModalState extends State<DonationModal> {
       isCard: false,
       brandColor: Color(0xFF7C3AED),
       badgeText: 'Af',
+      logoAsset: 'assets/images/payments/afrimoney.png',
     ),
     _AggregatorSpec(
       id: 'Visa / Mastercard',
@@ -106,6 +157,7 @@ class _DonationModalState extends State<DonationModal> {
       isCard: true,
       brandColor: Color(0xFF1D4ED8),
       badgeText: 'CB',
+      logoAsset: 'assets/images/payments/visa_mastercard.png',
     ),
   ];
 
@@ -182,22 +234,22 @@ class _DonationModalState extends State<DonationModal> {
                 Container(
                   padding: const EdgeInsets.all(10),
                   decoration: BoxDecoration(
-                    color: EeccColors.primary.withOpacity(0.1),
+                    color: EeccColors.goldLiturgical.withOpacity(0.12),
                     borderRadius: BorderRadius.circular(12),
                   ),
-                  child: const Icon(Icons.favorite_rounded, color: EeccColors.primary),
+                  child: const Icon(Icons.volunteer_activism_rounded, color: EeccColors.goldLiturgical),
                 ),
                 const SizedBox(width: 12),
                 const Column(
                   crossAxisAlignment: CrossAxisAlignment.start,
                   children: [
                     Text(
-                      'Soutenir l\'œuvre EECC',
-                      style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold, color: EeccColors.textMain),
+                      'Soutenir l\'œuvre',
+                      style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: EeccColors.textMain),
                     ),
                     Text(
-                      'Paiement sécurisé Maishapay (USSD & Carte)',
-                      style: TextStyle(fontSize: 12, color: EeccColors.textSecondary),
+                      'Paiement sécurisé par Mobile Money ou carte',
+                      style: TextStyle(fontSize: 13, color: EeccColors.textSecondary),
                     ),
                   ],
                 ),
@@ -209,7 +261,7 @@ class _DonationModalState extends State<DonationModal> {
               _buildUssdConfirmationCard(),
             ] else ...[
               // 1. Choix de la Devise ($, £, FCFA, FC)
-              const Text('Devise :', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              const Text('Devise', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
               const SizedBox(height: 8),
               Row(
                 children: _currencies.entries.map((entry) {
@@ -241,7 +293,7 @@ class _DonationModalState extends State<DonationModal> {
               const SizedBox(height: 14),
 
               // 2. Montants prédéfinis
-              Text('Choisissez un montant ($_selectedCurrency) :', style: const TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              Text('Montant ($_selectedCurrency)', style: const TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -287,7 +339,7 @@ class _DonationModalState extends State<DonationModal> {
               const SizedBox(height: 16),
 
               // 3. Agrégateurs avec logos
-              const Text('Choisissez votre agrégateur / mode de paiement :', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
+              const Text('Payer avec', style: TextStyle(fontWeight: FontWeight.w600, color: EeccColors.textMain)),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
@@ -310,28 +362,14 @@ class _DonationModalState extends State<DonationModal> {
                       ),
                       child: Row(
                         children: [
-                          Container(
-                            width: 34,
-                            height: 34,
-                            decoration: BoxDecoration(
-                              color: agg.brandColor,
-                              borderRadius: BorderRadius.circular(8),
-                            ),
-                            alignment: Alignment.center,
-                            child: agg.isCard
-                                ? const Icon(Icons.credit_card_rounded, color: Colors.white, size: 19)
-                                : Text(
-                                    agg.badgeText,
-                                    style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 13),
-                                  ),
-                          ),
+                          _AggregatorLogo(spec: agg),
                           const SizedBox(width: 8),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
                               children: [
-                                Text(agg.label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 12), overflow: TextOverflow.ellipsis),
-                                Text(agg.subtitle, style: const TextStyle(fontSize: 10, color: EeccColors.textSecondary), overflow: TextOverflow.ellipsis),
+                                Text(agg.label, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13), overflow: TextOverflow.ellipsis),
+                                Text(agg.subtitle, style: const TextStyle(fontSize: 12, color: EeccColors.textSecondary), overflow: TextOverflow.ellipsis),
                               ],
                             ),
                           ),
@@ -398,8 +436,8 @@ class _DonationModalState extends State<DonationModal> {
                         onPressed: _processDonation,
                         child: Text(
                           _selectedAggregator.isCard
-                              ? 'Payer ${_selectedAmount.toStringAsFixed(0)} $_currencySymbol par Carte'
-                              : 'Envoyer Push USSD (${_selectedAmount.toStringAsFixed(0)} $_currencySymbol)',
+                              ? 'Donner ${_selectedAmount.toStringAsFixed(0)} $_currencySymbol par carte'
+                              : 'Donner ${_selectedAmount.toStringAsFixed(0)} $_currencySymbol par Mobile Money',
                           style: const TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: Colors.white),
                         ),
                       ),

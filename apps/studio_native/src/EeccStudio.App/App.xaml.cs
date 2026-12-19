@@ -1,5 +1,7 @@
 using System.IO;
 using System.Windows;
+using System.Windows.Controls;
+using System.Windows.Media;
 
 namespace EeccStudio
 {
@@ -30,6 +32,12 @@ namespace EeccStudio
         protected override void OnStartup(StartupEventArgs e)
         {
             WriteLog("OnStartup " + Environment.ProcessPath);
+            // Police de la régie : Bahnschrift (fournie avec Windows, style DIN des régies et
+            // de la signalétique : chiffres nets pour les durées et les niveaux). Toutes les fenêtres
+            // en héritent, y compris celles créées en code ; Segoe UI prend le relais si besoin.
+            Control.FontFamilyProperty.OverrideMetadata(
+                typeof(Window),
+                new FrameworkPropertyMetadata(new FontFamily("Bahnschrift, Segoe UI"), FrameworkPropertyMetadataOptions.Inherits));
             AppDomain.CurrentDomain.UnhandledException += (_, args) =>
                 WriteLog("UnhandledException " + args.ExceptionObject);
             DispatcherUnhandledException += (_, args) =>

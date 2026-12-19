@@ -19,14 +19,14 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="CONNECTER UN TÉLÉPHONE" FontWeight="Black" FontSize="18" Foreground="#FFFFFF"/>
+            <TextBlock Text="Connecter un téléphone" FontWeight="SemiBold" FontSize="20" Foreground="#FFFFFF"/>
             <TextBlock Text="EECC Caméra · Liaison via Routeur &amp; Supabase" FontSize="12" Foreground="#38BDF8" Margin="0,4,0,0" TextWrapping="Wrap"/>
         </StackPanel>
 
         <TextBlock x:Name="TxtError" Grid.Row="1" Foreground="#F87171" FontSize="13" TextWrapping="Wrap" Margin="0,0,0,8"/>
 
         <StackPanel Grid.Row="2" Margin="0,0,0,8">
-            <TextBlock Text="PASSERELLE ROUTEUR / RÉSEAU DU STUDIO" Foreground="#8B949E" FontSize="10" FontWeight="Bold"/>
+            <TextBlock Text="Réseau de la régie" Foreground="#8B949E" FontSize="12" FontWeight="SemiBold"/>
             <ComboBox x:Name="CmbLan" Margin="0,4,0,0" SelectionChanged="CmbLan_SelectionChanged"/>
             <TextBlock x:Name="TxtRouterSync" Text="Synchronisation Supabase en attente..." Foreground="#38BDF8" FontSize="11" Margin="0,4,0,0"/>
         </StackPanel>
@@ -44,7 +44,7 @@
 
         <Border Grid.Row="5" Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="10" Margin="0,0,0,10">
             <DockPanel>
-                <TextBlock DockPanel.Dock="Top" Text="TÉLÉPHONES RELIÉS VIA ROUTEUR &amp; SUPABASE" Foreground="#8B949E" FontSize="10" FontWeight="Bold" Margin="0,0,0,6"/>
+                <TextBlock DockPanel.Dock="Top" Text="Téléphones reliés" Foreground="#8B949E" FontSize="12" FontWeight="SemiBold" Margin="0,0,0,6"/>
                 <TextBlock x:Name="TxtPhones" Foreground="#F0F6FC" FontSize="12" TextWrapping="Wrap"/>
             </DockPanel>
         </Border>

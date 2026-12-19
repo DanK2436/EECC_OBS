@@ -1,11 +1,11 @@
 <Window x:Class="EeccStudio.MainWindow"
         xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
         xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
-        Title="OBS Studio 30.2 - Profil: Culte EECC - Scènes: Production Culte" 
+        Title="EECC Studio — Régie du culte" 
         Height="900" Width="1480"
         MinHeight="720" MinWidth="1100"
         Background="{StaticResource ObsWindowBackground}"
-        FontFamily="Segoe UI"
+        FontFamily="Bahnschrift, Segoe UI"
         Icon="Assets/eecc.ico"
         WindowStartupLocation="CenterScreen"
         PreviewKeyDown="MainWindow_PreviewKeyDown">
@@ -56,13 +56,13 @@
                 <!-- Indicateurs d'état droite (Démo / Badge Live) -->
                 <StackPanel Orientation="Horizontal" DockPanel.Dock="Right" VerticalAlignment="Center" Margin="0,0,10,0">
                     <Border x:Name="BadgeDemo" Background="#D97706" CornerRadius="3" Padding="6,2" Margin="0,0,8,0" Visibility="Collapsed">
-                        <TextBlock Text="MODE DÉMO" FontSize="10" FontWeight="Bold" Foreground="#FFFFFF"/>
+                        <TextBlock Text="Mode démo" FontSize="12" FontWeight="SemiBold" Foreground="#FFFFFF"/>
                     </Border>
                     <Border x:Name="BadgeLiveIndicator" Background="#23272A" CornerRadius="3" Padding="8,3">
-                        <TextBlock x:Name="TxtLiveBadge" Text="HORS LIGNE" FontSize="11" FontWeight="Bold" Foreground="#72767D"/>
+                        <TextBlock x:Name="TxtLiveBadge" Text="Hors antenne" FontSize="12" FontWeight="SemiBold" Foreground="#8E9297"/>
                     </Border>
                     <Border x:Name="BadgeRecIndicator" Background="#23272A" CornerRadius="3" Padding="8,3" Margin="6,0,0,0">
-                        <TextBlock x:Name="TxtRecBadge" Text="REC: ARRÊT" FontSize="11" FontWeight="Bold" Foreground="#72767D"/>
+                        <TextBlock x:Name="TxtRecBadge" Text="Pas d'enregistrement" FontSize="12" FontWeight="SemiBold" Foreground="#8E9297"/>
                     </Border>
                 </StackPanel>
 
@@ -142,8 +142,8 @@
                         <MenuItem x:Name="MenuDockCommands" Header="Commandes" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Commands"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <!-- Docks spécifiques Écosystème EECC -->
-                        <MenuItem Header="📱 Dock Surveillance EECC Caméra (15 Mobiles Wi-Fi)" IsCheckable="True" IsChecked="True" Click="BtnPairQr_Click"/>
-                        <MenuItem Header="📺 Dock Diffusion EECC TV (Flux &amp; Métadonnées Culte)" IsCheckable="True" IsChecked="True" Click="MenuTools_EeccTvMeta_Click"/>
+                        <MenuItem Header="Téléphones caméra" IsCheckable="True" IsChecked="True" Click="BtnPairQr_Click"/>
+                        <MenuItem Header="Diffusion EECC TV" IsCheckable="True" IsChecked="True" Click="MenuTools_EeccTvMeta_Click"/>
                     </MenuItem>
 
                     <!-- 5. MENU PROFIL (OBS STUDIO) -->
@@ -175,35 +175,35 @@
                     <MenuItem Header="_Outils" Style="{StaticResource ObsMenuItemStyle}">
                         <!-- Outils OBS Classiques -->
                         <MenuItem Header="Assistant de configuration automatique..." Click="MenuTools_AutoConfig_Click"/>
-                        <MenuItem Header="🖥️ Canevas Vidéo &amp; Budget GPU (1080p, 4K, 8K, 16K)..." Click="MenuCanvasGpu_Click" FontWeight="SemiBold"/>
-                        <MenuItem Header="🎥 Périphériques Physiques &amp; Cartes HDMI/USB..." Click="MenuPhysicalDevices_Click"/>
-                        <MenuItem Header="🎞️ Sauvegarder Instant Replay (Ralenti 30s)..." Click="MenuReplayBuffer_Click"/>
-                        <MenuItem Header="📷 Caméra Virtuelle (Zoom, Teams, Meet)..." Click="MenuVirtualCamera_Click"/>
-                        <MenuItem Header="🎛️ Contrôle Stream Deck &amp; Companion (WebSocket v5:4455)..." Click="MenuObsWebSocket_Click" FontWeight="SemiBold"/>
+                        <MenuItem Header="Définition vidéo et carte graphique…" Click="MenuCanvasGpu_Click"/>
+                        <MenuItem Header="Caméras et cartes de capture HDMI/USB…" Click="MenuPhysicalDevices_Click"/>
+                        <MenuItem Header="Enregistrer les 30 dernières secondes (ralenti)…" Click="MenuReplayBuffer_Click"/>
+                        <MenuItem Header="Caméra virtuelle (Zoom, Teams, Meet)…" Click="MenuVirtualCamera_Click"/>
+                        <MenuItem Header="Stream Deck et Companion…" Click="MenuObsWebSocket_Click"/>
                         <MenuItem Header="Habillage à l'écran (textes et images)..." Click="MenuGraphics_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
 
                         <!-- SPÉCIFICATIONS OFFICIELLES EECC CAMÉRA -->
-                        <MenuItem Header="📱 EECC Caméra : Appairer un smartphone (QR Code Wi-Fi 3 min)..." Click="BtnPairQr_Click" FontWeight="SemiBold"/>
-                        <MenuItem Header="📶 EECC Caméra : Diagnostic Réseau LAN (Routeur partagé, Ping, Jitter)..." Click="MenuLanStatus_Click"/>
-                        <MenuItem Header="🔦 EECC Caméra : Contrôle à distance Torche &amp; Tally..." Click="MenuTools_EeccCamTorch_Click"/>
+                        <MenuItem Header="Connecter un téléphone caméra…" Click="BtnPairQr_Click" FontWeight="SemiBold"/>
+                        <MenuItem Header="Vérifier le réseau local…" Click="MenuLanStatus_Click"/>
+                        <MenuItem Header="Torche et voyant des téléphones…" Click="MenuTools_EeccCamTorch_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
 
                         <!-- SPÉCIFICATIONS OFFICIELLES EECC TV -->
-                        <MenuItem Header="📺 EECC TV : Gestionnaire de Contenus (Podcasts, Audios, Vidéos, Textes, Affiches, 200 Photos)..." Click="MenuCmsManager_Click" FontWeight="Bold" InputGestureText="Ctrl+Maj+M"/>
-                        <MenuItem Header="📺 EECC TV : Métadonnées du Culte (Titre, Orateur, Thème, Versets)..." Click="MenuTools_EeccTvMeta_Click" FontWeight="SemiBold"/>
-                        <MenuItem Header="📡 EECC TV : Configuration Ingest Direct HTTP / MJPEG (Port 8089)..." Click="MenuTools_EeccTvIngest_Click"/>
-                        <MenuItem Header="☁️ EECC TV : Synchronisation Catalogue &amp; Replays (Supabase Cloud)..." Click="MenuTools_EeccTvSync_Click"/>
-                        <MenuItem Header="🎙️ EECC TV &amp; Médiathèque : Exportation Podcast Prédication vers Google Drive..." Click="MenuPostProd_Click"/>
+                        <MenuItem Header="Contenus d'EECC TV (podcasts, vidéos, affiches, photos)…" Click="MenuCmsManager_Click" FontWeight="SemiBold" InputGestureText="Ctrl+Maj+M"/>
+                        <MenuItem Header="Titre, orateur et thème du culte…" Click="MenuTools_EeccTvMeta_Click"/>
+                        <MenuItem Header="Flux local du direct (port 8089)…" Click="MenuTools_EeccTvIngest_Click"/>
+                        <MenuItem Header="Synchroniser les replays avec EECC TV…" Click="MenuTools_EeccTvSync_Click"/>
+                        <MenuItem Header="Publier la prédication en podcast…" Click="MenuPostProd_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
 
                         <!-- Module Trésorerie & Dons -->
-                        <MenuItem Header="💳 Trésorerie : Validation Retraits Sécurisés OTP (Brevo / MaishaPay)..." Click="MenuTreasury_Click"/>
+                        <MenuItem Header="Trésorerie : valider un retrait…" Click="MenuTreasury_Click"/>
                     </MenuItem>
 
                     <!-- 8. MENU AIDE (OBS STUDIO) -->
                     <MenuItem Header="_Aide" Style="{StaticResource ObsMenuItemStyle}">
-                        <MenuItem Header="Portail d'aide &amp; Guide EECC Ecosystem"/>
+                        <MenuItem Header="Aide et guide d'utilisation"/>
                         <MenuItem Header="Site officiel EECC"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <!-- Sous-Menu Fichiers Journaux OBS -->
@@ -215,9 +215,9 @@
                         <MenuItem Header="Rapports de plantage (Crash Logs)"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <MenuItem Header="Rechercher des mises à jour..."/>
-                        <MenuItem Header="Contrat de licence &amp; Crédits Open-Source (OBS, Jellyfin)" Click="MenuLicense_Click"/>
+                        <MenuItem Header="Licences et crédits open source" Click="MenuLicense_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
-                        <MenuItem Header="À propos d'EECC Studio (v30.2 - Église Évangélique du Centre)..." Click="MenuAbout_Click"/>
+                        <MenuItem Header="À propos d'EECC Studio…" Click="MenuAbout_Click"/>
                     </MenuItem>
                 </Menu>
             </DockPanel>
@@ -234,7 +234,7 @@
             </Grid.ColumnDefinitions>
 
             <!-- 1.1 MONITEUR APERÇU (PREVIEW) -->
-            <Border Grid.Column="0" x:Name="BorderPreview" Background="{StaticResource ObsDockBackground}" BorderBrush="#15803D" BorderThickness="1.5" CornerRadius="3" Margin="2">
+            <Border Grid.Column="0" x:Name="BorderPreview" Background="{StaticResource ObsDockBackground}" BorderBrush="{StaticResource ObsPreviewGreen}" BorderThickness="2" CornerRadius="6" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="24"/> <!-- En-Tête Aperçu -->
@@ -243,9 +243,9 @@
                     </Grid.RowDefinitions>
 
                     <!-- En-tête Aperçu -->
-                    <Border Grid.Row="0" Background="#16221A" BorderBrush="#15803D" BorderThickness="0,0,0,1" Padding="8,2">
+                    <Border Grid.Row="0" Background="#16221A" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="0,0,0,1" Padding="10,2">
                         <DockPanel>
-                            <TextBlock Text="PREVIEW" FontSize="10" FontWeight="Bold" Foreground="#2FE06A" VerticalAlignment="Center"/>
+                            <TextBlock Text="Aperçu" FontFamily="Bahnschrift SemiCondensed, Bahnschrift, Segoe UI" FontSize="14" FontWeight="SemiBold" Foreground="#2FE06A" VerticalAlignment="Center"/>
                             <TextBlock x:Name="TxtPreviewSceneName" Text="Scène : Culte" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </DockPanel>
                     </Border>
@@ -256,7 +256,7 @@
                         <!-- Ardoise si aucune image -->
                         <Grid x:Name="PanelPreviewSlate" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel HorizontalAlignment="Center">
-                                <TextBlock Text="PREVIEW" FontSize="20" FontWeight="Bold" Foreground="#2FE06A" HorizontalAlignment="Center" Opacity="0.4"/>
+                                <TextBlock Text="Aperçu" FontSize="22" FontWeight="SemiBold" Foreground="#2FE06A" HorizontalAlignment="Center" Opacity="0.5"/>
                                 <TextBlock x:Name="TxtPreviewMain" Text="Aperçu Studio" FontSize="13" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                                 <TextBlock x:Name="TxtPreviewSub" Text="Aucun signal vidéo" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="TxtPreviewEmpty" Text="" FontSize="10" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
@@ -344,13 +344,13 @@
                     <!-- Fondu au Noir (FTB) -->
                     <Button Grid.Row="5" x:Name="BtnFadeToBlack" Click="BtnFadeToBlack_Click" Height="26" Margin="0,6,0,2"
                             Background="#2A1616" Foreground="#FF6B6B" BorderBrush="#5C1D1D" BorderThickness="1" Cursor="Hand" FontSize="10" FontWeight="SemiBold">
-                        <TextBlock Text="Fondu au Noir"/>
+                        <TextBlock Text="Fondu au noir"/>
                     </Button>
                 </Grid>
             </Border>
 
             <!-- 1.3 MONITEUR PROGRAMME (PROGRAM ON-AIR) -->
-            <Border Grid.Column="2" Background="{StaticResource ObsDockBackground}" BorderBrush="#E03232" BorderThickness="1.5" CornerRadius="3" Margin="2">
+            <Border Grid.Column="2" x:Name="BorderProgram" Background="{StaticResource ObsDockBackground}" BorderBrush="{StaticResource ObsProgramRed}" BorderThickness="1.5" CornerRadius="6" Margin="2">
                 <Grid>
                     <Grid.RowDefinitions>
                         <RowDefinition Height="24"/> <!-- En-Tête Programme -->
@@ -359,13 +359,12 @@
                     </Grid.RowDefinitions>
 
                     <!-- En-tête Programme avec feu On-Air -->
-                    <Border Grid.Row="0" Background="#281414" BorderBrush="#E03232" BorderThickness="0,0,0,1" Padding="8,2">
+                    <Border Grid.Row="0" Background="#281414" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="0,0,0,1" Padding="10,2">
                         <DockPanel>
                             <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
-                                <Border x:Name="PgmOnAirPill" Background="#E03232" CornerRadius="2" Padding="5,1" Margin="0,0,6,0" Visibility="Visible">
-                                    <TextBlock Text="ON-AIR" FontSize="9" FontWeight="Black" Foreground="#FFFFFF"/>
+                                <Border x:Name="PgmOnAirPill" Width="14" Height="14" CornerRadius="7" Background="Transparent" BorderBrush="#E03232" BorderThickness="3" Margin="0,0,8,0" VerticalAlignment="Center" Visibility="Visible" ToolTip="À l'antenne : le culte est diffusé">
                                 </Border>
-                                <TextBlock Text="PROGRAMME" FontSize="10" FontWeight="Bold" Foreground="#E03232" VerticalAlignment="Center"/>
+                                <TextBlock Text="Programme" FontFamily="Bahnschrift SemiCondensed, Bahnschrift, Segoe UI" FontSize="14" FontWeight="SemiBold" Foreground="#E03232" VerticalAlignment="Center"/>
                             </StackPanel>
                             <TextBlock x:Name="TxtProgramSceneName" Text="[ Culte ]" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
                         </DockPanel>
@@ -378,9 +377,9 @@
                         <!-- Ardoise si aucune image -->
                         <Grid x:Name="PanelProgramSlate" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel HorizontalAlignment="Center">
-                                <TextBlock Text="PROGRAMME" FontSize="20" FontWeight="Bold" Foreground="#E03232" HorizontalAlignment="Center" Opacity="0.4"/>
-                                <TextBlock x:Name="TxtProgramMain" Text="Antenne Master" FontSize="13" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                                <TextBlock x:Name="TxtProgramSub" Text="Signal diffusé aux fidèles" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
+                                <TextBlock Text="Programme" FontSize="22" FontWeight="SemiBold" Foreground="#E03232" HorizontalAlignment="Center" Opacity="0.5"/>
+                                <TextBlock x:Name="TxtProgramMain" Text="Image diffusée" FontSize="13" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                <TextBlock x:Name="TxtProgramSub" Text="Ce que voient les fidèles" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
                                 <TextBlock x:Name="TxtProgramEmpty" Text="" FontSize="10" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Grid>
@@ -629,7 +628,7 @@
                     </Border>
 
                     <StackPanel Grid.Row="1" Margin="4,3">
-                        <Button x:Name="BtnToggleStream" Click="BtnToggleStream_Click" Content="Démarrer le streaming" Style="{StaticResource ObsCommandButtonStyle}"/>
+                        <Button x:Name="BtnToggleStream" Click="BtnToggleStream_Click" Content="Démarrer la diffusion" Style="{StaticResource ObsCommandButtonStyle}"/>
                         <Button x:Name="BtnToggleRecord" Click="BtnToggleRecord_Click" Content="Démarrer l'enregistrement" Style="{StaticResource ObsCommandButtonStyle}"/>
                         <Button x:Name="BtnPairQr" Click="BtnPairQr_Click" Content="Connecter un téléphone..." Style="{StaticResource ObsCommandButtonStyle}"/>
                         <Button x:Name="BtnToggleStudioMode" Click="BtnStudioMode_Click" Content="Mode Studio" Style="{StaticResource ObsCommandButtonStyle}"/>
@@ -648,17 +647,17 @@
                 <!-- Statut Réseau Gauche (Carré vert santé réseau OBS) -->
                 <StackPanel Orientation="Horizontal" VerticalAlignment="Center">
                     <TextBlock x:Name="StatusLiveDot" Text="■" FontSize="12" Foreground="#2FE06A" Margin="0,0,6,0" VerticalAlignment="Center"/>
-                    <TextBlock x:Name="TxtStatusLive" Text="LIVE: 00:00:00" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ObsTextPrimary}" Margin="0,0,14,0"/>
-                    <TextBlock x:Name="TxtStatusRec" Text="REC: 00:00:00" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ObsTextPrimary}" Margin="0,0,14,0"/>
-                    <TextBlock x:Name="TxtStatusCpu" Text="CPU: 1.8%, 60.00 fps" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" Margin="0,0,14,0"/>
+                    <TextBlock x:Name="TxtStatusLive" Text="Direct 00:00:00" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ObsTextPrimary}" Margin="0,0,14,0"/>
+                    <TextBlock x:Name="TxtStatusRec" Text="Enregistrement 00:00:00" FontSize="11" FontWeight="SemiBold" Foreground="{StaticResource ObsTextPrimary}" Margin="0,0,14,0"/>
+                    <TextBlock x:Name="TxtStatusCpu" Text="Processeur —" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" Margin="0,0,14,0"/>
                     <TextBlock x:Name="TxtStatusFps" Text="60.00 FPS" FontSize="11" Foreground="#2FE06A" Margin="0,0,14,0" Visibility="Collapsed"/>
-                    <TextBlock x:Name="TxtStatusBitrate" Text="Débit: 6000 kb/s" FontSize="11" Foreground="{StaticResource ObsTextSecondary}"/>
+                    <TextBlock x:Name="TxtStatusBitrate" Text="Débit —" FontSize="11" Foreground="{StaticResource ObsTextSecondary}"/>
                 </StackPanel>
 
                 <!-- Infos Réseau / Caméras Droite -->
                 <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
-                    <TextBlock x:Name="TxtLanBroadcastStatus" Text="LAN: 192.168.1.50:8089" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" Margin="0,0,12,0"/>
-                    <TextBlock x:Name="TxtCameraStatusFooter" Text="Téléphones: 0/15" FontSize="11" Foreground="{StaticResource ObsTextMuted}"/>
+                    <TextBlock x:Name="TxtLanBroadcastStatus" Text="Réseau local —" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" Margin="0,0,12,0"/>
+                    <TextBlock x:Name="TxtCameraStatusFooter" Text="Téléphones 0/15" FontSize="11" Foreground="{StaticResource ObsTextMuted}"/>
                     <!-- Champs techniques préservés pour compatibilité code-behind -->
                     <TextBlock x:Name="TxtProgramStatusFooter" Visibility="Collapsed"/><TextBlock x:Name="StatusServerText" Visibility="Collapsed"/>
                 </StackPanel>

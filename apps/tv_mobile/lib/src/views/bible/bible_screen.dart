@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:share_plus/share_plus.dart';
 import '../../constants/colors.dart';
+import '../../constants/typography.dart';
 import '../../services/bible_audio_service.dart';
 import '../../services/bible_local_service.dart';
 import '../../services/bible_sync_service.dart';
@@ -22,7 +23,7 @@ class _BibleScreenState extends State<BibleScreen> {
   int _selectedChapter = 1;
   List<LocalBibleVerse> _verses = [];
   bool _isLoading = true;
-  double _fontSize = 16.0;
+  double _fontSize = 18.0;
 
   static const List<Map<String, dynamic>> _highlightPalette = [
     {'name': 'Jaune', 'hex': '#FEF08A'},
@@ -54,6 +55,44 @@ class _BibleScreenState extends State<BibleScreen> {
 
   void _onServiceUpdate() {
     if (mounted) setState(() {});
+  }
+
+  /// Dit honnêtement qui lit : la voix EECC, ou la voix du téléphone en repli.
+  String _voiceLabel() {
+    final book = _selectedBook!;
+    final isCurrent = _audioService.activeBookKey == book.key && _audioService.activeChapter == _selectedChapter;
+    if (isCurrent) {
+      switch (_audioService.source) {
+        case BibleAudioSource.downloading:
+          return 'Téléchargement de la voix ${book.voiceName}…';
+        case BibleAudioSource.eeccVoice:
+          return 'Lu par ${book.voiceName}';
+        case BibleAudioSource.deviceVoice:
+          return 'Voix du téléphone (voix ${book.voiceName} pas encore disponible)';
+        case BibleAudioSource.none:
+          break;
+      }
+    }
+    return 'Voix : ${book.voiceName}';
+  }
+
+  Future<void> _downloadSelectedBook() async {
+    final book = _selectedBook;
+    if (book == null) return;
+    final messenger = ScaffoldMessenger.of(context);
+    final count = await _audioService.downloadBook(book);
+    if (!mounted) return;
+    messenger.showSnackBar(
+      SnackBar(
+        content: Text(
+          count == book.chapterCount
+              ? '${book.frenchName} : ${book.chapterCount} chapitres disponibles hors-ligne (voix ${book.voiceName}).'
+              : count == 0
+                  ? 'La voix ${book.voiceName} n\'est pas encore disponible pour ${book.frenchName}, ou pas de connexion.'
+                  : '${book.frenchName} : $count/${book.chapterCount} chapitres téléchargés.',
+        ),
+      ),
+    );
   }
 
   void _handleChapterFinished() {
@@ -421,40 +460,24 @@ class _BibleScreenState extends State<BibleScreen> {
     return Scaffold(
       backgroundColor: EeccColors.background,
       appBar: AppBar(
-        backgroundColor: EeccColors.surface,
-        elevation: 0,
-        title: Row(
-          children: [
-            const Icon(Icons.menu_book_rounded, color: EeccColors.primary),
-            const SizedBox(width: 8),
-            Expanded(
-              child: Text(
-                _selectedBook != null
-                    ? '${_selectedBook!.frenchName} $_selectedChapter'
-                    : 'Sainte Bible (LSG)',
-                style: const TextStyle(fontWeight: FontWeight.bold, color: EeccColors.textMain, fontSize: 17),
-                overflow: TextOverflow.ellipsis,
-              ),
-            ),
-          ],
-        ),
+        title: const Text('Bible'),
         actions: [
           IconButton(
             icon: const Icon(Icons.bookmarks_outlined, color: EeccColors.primary),
-            tooltip: 'Mes Favoris & Surlignages',
+            tooltip: 'Mes favoris et surlignages',
             onPressed: _openBookmarksAndHighlights,
           ),
           IconButton(
-            icon: const Icon(Icons.search_rounded, color: EeccColors.slate),
-            tooltip: 'Recherche dans la Bible',
+            icon: const Icon(Icons.search_rounded, color: EeccColors.textSecondary),
+            tooltip: 'Chercher dans la Bible',
             onPressed: _openSearchDialog,
           ),
           IconButton(
-            icon: const Icon(Icons.format_size_rounded, color: EeccColors.slate),
-            tooltip: 'Ajuster la taille du texte',
+            icon: const Icon(Icons.format_size_rounded, color: EeccColors.textSecondary),
+            tooltip: 'Agrandir le texte',
             onPressed: () {
               setState(() {
-                _fontSize = _fontSize == 16.0 ? 19.0 : (_fontSize == 19.0 ? 22.0 : 16.0);
+                _fontSize = _fontSize == 18.0 ? 21.0 : (_fontSize == 21.0 ? 24.0 : 18.0);
               });
             },
           ),
@@ -530,15 +553,29 @@ class _BibleScreenState extends State<BibleScreen> {
                             children: [
                               const Icon(Icons.record_voice_over_rounded, size: 14, color: EeccColors.primary),
                               const SizedBox(width: 6),
-                              Text(
-                                'Audio hors-ligne : ${_selectedBook!.voiceName}',
-                                style: const TextStyle(fontSize: 11, color: EeccColors.textSecondary, fontWeight: FontWeight.w600),
+                              Flexible(
+                                child: Text(
+                                  _voiceLabel(),
+                                  overflow: TextOverflow.ellipsis,
+                                  style: EeccType.caption(),
+                                ),
                               ),
-                              const Spacer(),
-                              const Text(
-                                'Appuyez sur un verset pour surligner / favoris',
-                                style: TextStyle(fontSize: 10, color: EeccColors.slateLight),
-                              ),
+                              const SizedBox(width: 4),
+                              _audioService.isDownloadingBook
+                                  ? Text(
+                                      '${_audioService.bookDownloadDone}/${_audioService.bookDownloadTotal}',
+                                      style: EeccType.caption(),
+                                    )
+                                  : IconButton(
+                                      tooltip: 'Télécharger ce livre pour l\'écoute hors-ligne',
+                                      visualDensity: VisualDensity.compact,
+                                      padding: EdgeInsets.zero,
+                                      constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+                                      iconSize: 16,
+                                      color: EeccColors.primary,
+                                      icon: const Icon(Icons.download_for_offline_rounded),
+                                      onPressed: _downloadSelectedBook,
+                                    ),
                             ],
                           ),
                         ),
@@ -550,10 +587,32 @@ class _BibleScreenState extends State<BibleScreen> {
                 // Liste des versets (Surlignage & Favoris interactifs)
                 Expanded(
                   child: ListView.builder(
-                    padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-                    itemCount: _verses.length,
+                    padding: const EdgeInsets.fromLTRB(20, 20, 20, 24),
+                    itemCount: _verses.length + 1,
                     itemBuilder: (context, index) {
-                      final verse = _verses[index];
+                      // En-tête du chapitre : le nom du livre composé en Literata, grand.
+                      if (index == 0) {
+                        return Padding(
+                          padding: const EdgeInsets.only(bottom: 18),
+                          child: Column(
+                            crossAxisAlignment: CrossAxisAlignment.start,
+                            children: [
+                              Text(
+                                _selectedBook != null
+                                    ? '${_selectedBook!.frenchName} $_selectedChapter'
+                                    : 'Sainte Bible',
+                                style: EeccType.scripture(size: 30, weight: FontWeight.w700, height: 1.2),
+                              ),
+                              const SizedBox(height: 4),
+                              Text(
+                                'Louis Segond 1910. Touchez un verset pour le surligner ou le garder en favori.',
+                                style: EeccType.caption(),
+                              ),
+                            ],
+                          ),
+                        );
+                      }
+                      final verse = _verses[index - 1];
                       final bookKey = _selectedBook?.key ?? 'Genesis';
                       final highlight = _syncService.highlightFor(bookKey, _selectedChapter, verse.number);
                       final isFav = _syncService.isBookmarked(bookKey, _selectedChapter, verse.number);
@@ -563,8 +622,8 @@ class _BibleScreenState extends State<BibleScreen> {
                         onTap: () => _openVerseActions(verse),
                         onLongPress: () => _openVerseActions(verse),
                         child: Container(
-                          margin: const EdgeInsets.only(bottom: 10),
-                          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 6),
+                          margin: const EdgeInsets.only(bottom: 6),
+                          padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
                           decoration: BoxDecoration(
                             color: highlight?.color.withOpacity(0.55) ?? Colors.transparent,
                             borderRadius: BorderRadius.circular(8),
@@ -576,21 +635,14 @@ class _BibleScreenState extends State<BibleScreen> {
                                 child: RichText(
                                   text: TextSpan(
                                     children: [
+                                      // Numéro de verset : petit, en or (couleur de l'Écriture).
                                       TextSpan(
-                                        text: '${verse.number} ',
-                                        style: TextStyle(
-                                          fontSize: _fontSize - 2,
-                                          fontWeight: FontWeight.bold,
-                                          color: EeccColors.primary,
-                                        ),
+                                        text: '${verse.number} ',
+                                        style: EeccType.verseNumber(size: _fontSize * 0.68),
                                       ),
                                       TextSpan(
                                         text: verse.text,
-                                        style: TextStyle(
-                                          fontSize: _fontSize,
-                                          height: 1.65,
-                                          color: EeccColors.textMain,
-                                        ),
+                                        style: EeccType.scripture(size: _fontSize),
                                       ),
                                     ],
                                   ),
@@ -599,7 +651,7 @@ class _BibleScreenState extends State<BibleScreen> {
                               if (isFav)
                                 const Padding(
                                   padding: EdgeInsets.only(left: 6, top: 4),
-                                  child: Icon(Icons.bookmark_rounded, size: 16, color: EeccColors.primary),
+                                  child: Icon(Icons.bookmark_rounded, size: 18, color: EeccColors.goldLiturgical),
                                 ),
                             ],
                           ),
@@ -621,10 +673,7 @@ class _BibleScreenState extends State<BibleScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
       decoration: BoxDecoration(
         color: EeccColors.surface,
-        border: const Border(top: BorderSide(color: EeccColors.border)),
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.05), blurRadius: 8, offset: const Offset(0, -2)),
-        ],
+        border: Border(top: BorderSide(color: EeccColors.border)),
       ),
       child: Row(
         children: [
@@ -792,8 +841,8 @@ class _BibleSearchDialogState extends State<_BibleSearchDialog> {
                         itemBuilder: (context, index) {
                           final item = _results[index];
                           return ListTile(
-                            title: Text(item['reference'] as String, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 13, color: EeccColors.primary)),
-                            subtitle: Text(item['text'] as String, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12)),
+                            title: Text(item['reference'] as String, style: EeccType.scripture(size: 15, weight: FontWeight.w700, color: EeccColors.goldLiturgical, height: 1.3)),
+                            subtitle: Text(item['text'] as String, maxLines: 2, overflow: TextOverflow.ellipsis, style: EeccType.scripture(size: 14, height: 1.45)),
                             onTap: () {
                               Navigator.pop(context);
                               widget.onSelectResult(item['bookKey'] as String, item['chapter'] as int);

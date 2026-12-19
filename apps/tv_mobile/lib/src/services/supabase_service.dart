@@ -22,17 +22,25 @@ class EeccDataService {
   }
 
   /// Récupère le culte en direct (`studio_live` uniquement) ou le prochain culte programmé.
-  Future<ChurchEvent> getCurrentOrNextEvent() async {
+  /// [strict] : en cas d'erreur réseau sur `studio_live`, lève l'erreur au lieu de répondre
+  /// « hors direct ». Le lecteur ne doit pas couper le direct pour un simple raté de connexion.
+  Future<ChurchEvent> getCurrentOrNextEvent({bool strict = false}) async {
     String? studioTitle;
     String? studioSpeaker;
     String? studioTheme;
 
     try {
-      final studio = await _client
-          .from('studio_live')
-          .select('id, is_live, title, speaker, theme, playback_url, updated_at')
-          .eq('id', 1)
-          .maybeSingle();
+      Map<String, dynamic>? studio;
+      try {
+        studio = await _client
+            .from('studio_live')
+            .select('id, is_live, title, speaker, theme, playback_url, updated_at')
+            .eq('id', 1)
+            .maybeSingle();
+      } catch (_) {
+        if (strict) rethrow;
+        studio = null;
+      }
 
       if (studio != null) {
         studioTitle = studio['title'] as String?;
@@ -78,6 +86,7 @@ class EeccDataService {
         );
       }
     } catch (e) {
+      if (strict) rethrow;
       debugPrint('Erreur lors de la récupération Supabase events: $e');
     }
 

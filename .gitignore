@@ -53,3 +53,20 @@ Thumbs.db
 monitor_run.ps1
 *.log
 
+
+# Code tiers gardé en local comme référence (non utilisé par la compilation)
+/obs-studio/
+/jellyfin/
+
+# Fichiers de travail locaux
+/A_Cloner.docx
+# Remarques de l'église : gardées en local, sauf les voix lues par
+# scripts/clone_bible_voices.py
+/Remarques & Améliorations/**
+!/Remarques & Améliorations/**/
+!/Remarques & Améliorations/Application EECC TV/Bible/Audio/**
+
+# Python
+__pycache__/
+*.pyc
+.venv*/

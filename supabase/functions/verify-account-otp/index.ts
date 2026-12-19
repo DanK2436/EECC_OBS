@@ -58,14 +58,15 @@ serve(async (req) => {
     }
 
     if (purpose === "admin_login") {
-      const { data: userRole } = await supabaseClient
+      // .limit(1) : un compte peut être admin ET trésorier (deux lignes).
+      const { data: userRoles } = await supabaseClient
         .from("user_roles")
         .select("role")
         .eq("user_id", user.id)
         .in("role", ["treasurer", "admin"])
-        .maybeSingle();
+        .limit(1);
 
-      if (!userRole) {
+      if (!userRoles || userRoles.length === 0) {
         return new Response(JSON.stringify({ error: "Accès admin requis" }), {
           status: 403,
           headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -126,7 +127,7 @@ serve(async (req) => {
         p_action: "ADMIN_LOGIN_OTP_VERIFIED",
         p_entity_type: "treasury_settings",
         p_entity_id: "1",
-        p_metadata: { role: userRole.role },
+        p_metadata: { role: userRoles[0].role },
       });
 
       return new Response(JSON.stringify({ success: true, verified: true, purpose: "admin_login" }), {

@@ -1,5 +1,0 @@
-Dans le fichier API.env il y a les nouveau clés API de maishapay qui doit commencer à faire les push USSD pour la récolte de l'argent mobile money et servira aussi d'envoyé les gens sur la page réservée aux cartes par maishapay.
-
-Je constate que dans l'application il y a toujours la possibilité de faire son offrande ou son don en dollars, il doit y avoir aussi en £, FCFA et en FC et tout ça doit aller à la partie réservé par l'admin.
-
-Sur chaque agrégateur que l'application va proposer ces derniers doivent avoir chacun son logo.

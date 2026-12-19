@@ -144,18 +144,18 @@ class _AuthScreenState extends State<AuthScreen> {
               const SizedBox(height: 16),
               Text(
                 _awaitingOtp
-                    ? 'Validation de votre compte'
-                    : (_isSignUp ? 'Créer votre compte EECC TV' : 'Connexion EECC TV'),
+                    ? 'Confirmez votre adresse'
+                    : (_isSignUp ? 'Créer un compte' : 'Se connecter'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 22, fontWeight: FontWeight.bold, color: EeccColors.textMain),
               ),
               const SizedBox(height: 6),
               Text(
                 _awaitingOtp
-                    ? 'Entrez le code OTP envoyé à $_maskedEmail. Après cette confirmation, il ne vous sera plus demandé.'
+                    ? 'Saisissez le code reçu par e-mail à $_maskedEmail. Il ne vous sera demandé qu\'une fois.'
                     : (_isSignUp
                         ? 'Rejoignez la communauté, commentez les cultes et sauvegardez vos versets.'
-                        : 'Connectez-vous directement sans nouveau code OTP.'),
+                        : 'Retrouvez vos versets, favoris et commentaires.'),
                 textAlign: TextAlign.center,
                 style: const TextStyle(fontSize: 13, color: EeccColors.textSecondary),
               ),
@@ -188,7 +188,7 @@ class _AuthScreenState extends State<AuthScreen> {
                 ),
                 TextButton(
                   onPressed: _loading ? null : () => _auth.sendRegistrationOtp(),
-                  child: const Text('Renvoyer le code OTP'),
+                  child: const Text('Renvoyer le code'),
                 ),
               ] else ...[
                 if (_isSignUp) ...[
@@ -243,7 +243,7 @@ class _AuthScreenState extends State<AuthScreen> {
                   child: _loading
                       ? const SizedBox(width: 22, height: 22, child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2))
                       : Text(
-                          _isSignUp ? 'Créer mon compte & recevoir OTP' : 'Se connecter',
+                          _isSignUp ? 'Créer mon compte' : 'Se connecter',
                           style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15),
                         ),
                 ),

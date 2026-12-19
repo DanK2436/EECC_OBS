@@ -80,6 +80,15 @@ public static class SceneCollectionFile
         public GraphicTextStyle TextStyle { get; set; }
         public GraphicMotion Motion { get; set; }
         public GraphicShape Shape { get; set; }
+        // Choix d'habillage : auparavant non enregistrés, ils étaient perdus au redémarrage.
+        public string StylePresetId { get; set; } = "";
+        public string MotionPresetId { get; set; } = "";
+        public string ExitMotionPresetId { get; set; } = "";
+        public string ShapePresetId { get; set; } = "";
+        public string TickerTemplateId { get; set; } = "";
+        public string DynamicKind { get; set; } = "";
+        public bool ClockShowSeconds { get; set; }
+        public DateTime? CountdownTarget { get; set; }
         public double XPercent { get; set; }
         public double YPercent { get; set; }
         public double WidthPercent { get; set; }
@@ -106,6 +115,14 @@ public static class SceneCollectionFile
             TextStyle = source.TextStyle,
             Motion = source.Motion,
             Shape = source.Shape,
+            StylePresetId = source.StylePresetId,
+            MotionPresetId = source.MotionPresetId,
+            ExitMotionPresetId = source.ExitMotionPresetId,
+            ShapePresetId = source.ShapePresetId,
+            TickerTemplateId = source.TickerTemplateId,
+            DynamicKind = source.DynamicKind,
+            ClockShowSeconds = source.ClockShowSeconds,
+            CountdownTarget = source.CountdownTarget,
             XPercent = source.XPercent,
             YPercent = source.YPercent,
             WidthPercent = source.WidthPercent,
@@ -133,6 +150,14 @@ public static class SceneCollectionFile
             TextStyle = TextStyle,
             Motion = Motion,
             Shape = Shape,
+            StylePresetId = StylePresetId ?? "",
+            MotionPresetId = MotionPresetId ?? "",
+            ExitMotionPresetId = ExitMotionPresetId ?? "",
+            ShapePresetId = ShapePresetId ?? "",
+            TickerTemplateId = TickerTemplateId ?? "",
+            DynamicKind = DynamicKind ?? "",
+            ClockShowSeconds = ClockShowSeconds,
+            CountdownTarget = CountdownTarget,
             XPercent = XPercent,
             YPercent = YPercent,
             WidthPercent = WidthPercent,

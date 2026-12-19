@@ -17,7 +17,7 @@
         <TabControl Grid.Row="0" Background="#32373C" BorderBrush="#22262B">
 
             <!-- 1. DIFFUSION (Streaming) -->
-            <TabItem Header="📡 Diffusion">
+            <TabItem Header="Diffusion">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
                     <StackPanel>
                         <TextBlock Text="Configuration de la Diffusion Cloud (EECC TV)" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,14"/>
@@ -42,7 +42,7 @@
             </TabItem>
 
             <!-- 2. SORTIE & ENREGISTREMENT -->
-            <TabItem Header="💾 Enregistrement">
+            <TabItem Header="Enregistrement">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
                     <StackPanel>
                         <TextBlock Text="Paramètres d'Enregistrement Vidéo Master" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,14"/>
@@ -83,7 +83,7 @@
             </TabItem>
 
             <!-- 3. VIDÉO -->
-            <TabItem Header="🎥 Vidéo">
+            <TabItem Header="Vidéo">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
                     <StackPanel>
                         <TextBlock Text="Résolution et Cadence Vidéo" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,14"/>
@@ -113,7 +113,7 @@
             </TabItem>
 
             <!-- 4. AUDIO -->
-            <TabItem Header="🔊 Audio">
+            <TabItem Header="Audio">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
                     <StackPanel>
                         <TextBlock Text="Paramètres Audio Multi-Pistes" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,14"/>
@@ -139,7 +139,7 @@
             </TabItem>
 
             <!-- 5. ÉGLISE & MÉTADONNÉES -->
-            <TabItem Header="⛪ Église &amp; Titres">
+            <TabItem Header="Église et titres">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
                     <StackPanel>
                         <TextBlock Text="Métadonnées Officielles de l'Église" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,14"/>

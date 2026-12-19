@@ -1,31 +1,52 @@
 using System.Drawing;
 using System.Drawing.Drawing2D;
 using System.Drawing.Imaging;
+using System.Globalization;
 using System.IO;
+using EeccStudio.Core.Graphics;
 using EeccStudio.Core.Models;
 
 namespace EeccStudio;
 
+/// <summary>
+/// Incruste les habillages du programme sur chaque image envoyée en direct et à l'enregistrement.
+/// Utilise le même moteur que l'aperçu WPF (OverlayDesign + catalogue) : style, forme,
+/// animation d'entrée/sortie, texte défilant, horloge et compte à rebours sont identiques.
+/// Tout est dessiné en « unités aperçu » puis agrandi, pour garder les mêmes proportions.
+/// </summary>
 public static class ProgramGraphicStamp
 {
-    public const int OutputWidth = 3840;
-    public const int OutputHeight = 2160;
+    // 1080p : la définition publiée vers EECC TV. Le 4K coûtait 4× plus cher à chaque image
+    // et faisait chuter la cadence du direct, sans gain visible sur téléphone.
+    public const int OutputWidth = 1920;
+    public const int OutputHeight = 1080;
 
-    private static GraphicCard[] _cards = [];
+    private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
+    private static readonly object Gate = new();
+    private static readonly OverlayLifecycle Life = new();
+    private static readonly Dictionary<string, Image> ImageCache = new(StringComparer.OrdinalIgnoreCase);
+    private static readonly ImageCodecInfo JpegCodec = ImageCodecInfo.GetImageEncoders().First(e => e.MimeType == "image/jpeg");
+
+    private static List<(StudioSource Source, bool Visible)> _items = [];
     private static float _referenceHeight = 540f;
 
+    /// <summary>Fige les habillages du programme (appelé à chaque rafraîchissement du programme).</summary>
     public static void Use(IEnumerable<StudioSource> sources, double referenceHeight = 0)
     {
-        if (referenceHeight > 64)
-            _referenceHeight = (float)referenceHeight;
-        _cards = sources
-            .Where(source => source.IsVisible && GraphicPlacement.IsGraphic(source))
-            .Select(source =>
-            {
-                GraphicPlacement.Ensure(source);
-                return GraphicCard.From(source);
-            })
-            .ToArray();
+        var items = new List<(StudioSource, bool)>();
+        foreach (var source in sources)
+        {
+            if (!GraphicPlacement.IsGraphic(source))
+                continue;
+            GraphicPlacement.Ensure(source);
+            items.Add((source, source.IsVisible));
+        }
+        lock (Gate)
+        {
+            if (referenceHeight > 64)
+                _referenceHeight = (float)referenceHeight;
+            _items = items;
+        }
     }
 
     public static byte[]? Apply(byte[] jpeg)
@@ -33,7 +54,20 @@ public static class ProgramGraphicStamp
         if (jpeg.Length < 4 || jpeg[0] != 0xFF || jpeg[1] != 0xD8)
             return jpeg;
 
-        var cards = _cards;
+        List<OverlayLifecycle.Entry> entries;
+        float referenceHeight;
+        var now = Environment.TickCount64;
+        lock (Gate)
+        {
+            entries = Life.Snapshot(_items, now);
+            referenceHeight = _referenceHeight;
+        }
+
+        // Aucun habillage à l'antenne : l'image de la caméra part telle quelle,
+        // sans redimensionnement ni recompression (meilleure qualité, aucun coût).
+        if (entries.Count == 0)
+            return jpeg;
+
         using var input = new MemoryStream(jpeg);
         using var image = Image.FromStream(input);
         using var bitmap = new Bitmap(OutputWidth, OutputHeight);
@@ -48,276 +82,344 @@ public static class ProgramGraphicStamp
             var drawnWidth = image.Width * fit;
             var drawnHeight = image.Height * fit;
             canvas.DrawImage(image, (OutputWidth - drawnWidth) / 2f, (OutputHeight - drawnHeight) / 2f, drawnWidth, drawnHeight);
-            var scale = OutputHeight / _referenceHeight;
-            foreach (var card in cards)
-                Draw(canvas, OutputWidth, OutputHeight, card, scale);
+
+            var scale = OutputHeight / referenceHeight;
+            var previewWidth = OutputWidth / scale;
+            var previewHeight = OutputHeight / scale;
+            foreach (var entry in entries)
+            {
+                var state = OverlayLifecycle.StateOf(entry, now);
+                if (state.Alpha <= 0.003)
+                    continue;
+                try
+                {
+                    Draw(canvas, entry, state, now, scale, previewWidth, previewHeight);
+                }
+                catch
+                {
+                    // Un habillage défectueux ne doit jamais couper l'image du direct.
+                }
+                finally
+                {
+                    canvas.ResetTransform();
+                    canvas.ResetClip();
+                }
+            }
         }
 
         using var output = new MemoryStream();
-        var codec = ImageCodecInfo.GetImageEncoders().First(encoder => encoder.MimeType == "image/jpeg");
         using var parameters = new EncoderParameters(1);
-        parameters.Param[0] = new EncoderParameter(Encoder.Quality, 90L);
-        bitmap.Save(output, codec, parameters);
+        parameters.Param[0] = new EncoderParameter(Encoder.Quality, 92L);
+        bitmap.Save(output, JpegCodec, parameters);
         return output.ToArray();
     }
 
-    private static void Draw(Graphics canvas, int width, int height, GraphicCard card, float scale)
+    private static void Draw(Graphics canvas, OverlayLifecycle.Entry entry, OverlayMotionState state, long now,
+        float scale, float previewWidth, float previewHeight)
     {
-        var box = new RectangleF(
-            width * card.X / 100f,
-            height * card.Y / 100f,
-            Math.Max(8, width * card.W / 100f),
-            Math.Max(8, height * card.H / 100f));
-        var seconds = (Environment.TickCount64 - card.Born) / 1000f;
-        var alpha = MotionAlpha(card.Motion, seconds);
+        var source = entry.Source;
+        var style = GraphicPresetCatalog.FindStyle(source.StylePresetId, source.TextStyle);
+        var shape = GraphicPresetCatalog.FindShape(source.ShapePresetId, source.Shape);
+        var isImage = source.Type == SourceType.Image;
+        var isTicker = source.Type == SourceType.ScrollingTicker;
 
-        if (card.Motion == GraphicMotion.Slide)
-            box.X += (1f - Math.Min(1f, seconds / 0.5f)) * -box.Width * 0.4f;
-        else if (card.Motion == GraphicMotion.SlideRight)
-            box.X += (1f - Math.Min(1f, seconds / 0.5f)) * box.Width * 0.4f;
-        else if (card.Motion == GraphicMotion.SlideUp)
-            box.Y += (1f - Math.Min(1f, seconds / 0.5f)) * box.Height * 0.6f;
-        else if (card.Motion == GraphicMotion.SoftZoom)
+        // Boîte en unités aperçu (mêmes calculs que OverlayPlayback).
+        var w = (float)Math.Max(24, previewWidth * source.WidthPercent / 100);
+        var h = (float)Math.Max(16, previewHeight * source.HeightPercent / 100);
+        var x = (float)(previewWidth * source.XPercent / 100);
+        var y = (float)(previewHeight * source.YPercent / 100);
+        var alpha = (float)Math.Clamp(state.Alpha * Math.Clamp(source.Opacity, 0.05, 1), 0, 1);
+
+        // Repère local : (0,0) = coin de la boîte ; échelle, rotation et décalage autour du centre.
+        canvas.ResetTransform();
+        canvas.ScaleTransform(scale, scale);
+        canvas.TranslateTransform(x + w / 2f + (float)(state.OffsetX * w), y + h / 2f + (float)(state.OffsetY * h));
+        if (Math.Abs(state.RotateDeg) > 0.01)
+            canvas.RotateTransform((float)state.RotateDeg);
+        canvas.ScaleTransform((float)Math.Max(0.001, state.ScaleX), (float)Math.Max(0.001, state.ScaleY));
+        canvas.TranslateTransform(-w / 2f, -h / 2f);
+
+        var wipe = WipeRect(state.Wipe, state.WipeVisible, w, h);
+        if (wipe is { } clipRect)
         {
-            var zoom = 0.86f + 0.14f * Math.Min(1f, seconds / 0.5f);
-            var dw = box.Width * (1f - zoom);
-            var dh = box.Height * (1f - zoom);
-            box = new RectangleF(box.X + dw / 2f, box.Y + dh / 2f, box.Width * zoom, box.Height * zoom);
+            if (clipRect.Width <= 0.01f || clipRect.Height <= 0.01f)
+                return;
+            canvas.SetClip(clipRect);
         }
 
-        using var path = Shape(card.Shape, box, scale);
-        if (card.Motion == GraphicMotion.CurtainReveal)
+        var points = OverlayGeometry.Build(shape.GeometryKind, w, h, shape.CornerRadius, shape.SkewDeg);
+        using var path = new GraphicsPath();
+        path.AddPolygon(points.Select(p => new PointF((float)p.X, (float)p.Y)).ToArray());
+        path.CloseFigure();
+
+        if (!isImage || style.Shadow == OverlayShadow.Soft || style.Shadow == OverlayShadow.Hard)
+            DrawShadow(canvas, path, style, alpha, isImage);
+
+        if (!isImage && !style.NoBackground)
         {
-            var revealRatio = Math.Min(1f, seconds / 0.6f);
-            canvas.SetClip(new RectangleF(box.X, box.Y, box.Width * revealRatio, box.Height));
+            using var fill = new LinearGradientBrush(
+                new RectangleF(0, 0, w, h),
+                WithAlpha(Hex(style.BgStartHex), alpha),
+                WithAlpha(Hex(style.BgEndHex), alpha),
+                (float)style.GradientAngle);
+            canvas.FillPath(fill, path);
         }
 
-        if (card.Background.A > 0)
-        {
-            using var back = new SolidBrush(Color.FromArgb((int)(alpha * card.Background.A), card.Background));
-            canvas.FillPath(back, path);
-        }
+        using var outerClip = canvas.Clip;
+        canvas.SetClip(path, CombineMode.Intersect);
 
-        if (card.Accent.A > 0)
+        if (isImage)
         {
-            using var accentPen = new Pen(Color.FromArgb((int)(alpha * 255), card.Accent), Math.Max(2f, 4f * scale));
-            if (card.Style == GraphicTextStyle.LowerThird || card.Shape is GraphicShape.LeftTab or GraphicShape.AccentCard)
-                canvas.DrawLine(accentPen, box.Left + accentPen.Width / 2f, box.Top, box.Left + accentPen.Width / 2f, box.Bottom);
-            else
-                canvas.DrawPath(accentPen, path);
-        }
-
-        if (card.ImagePath.Length > 0 && File.Exists(card.ImagePath))
-        {
-            canvas.SetClip(path);
-            using var photo = Image.FromFile(card.ImagePath);
-            canvas.DrawImage(photo, box);
-            canvas.ResetClip();
+            DrawImage(canvas, source.ImagePath, w, h, alpha);
+            canvas.Clip = outerClip;
             return;
         }
 
-        var shown = ShownText(card, seconds);
-        using var font = new Font(
-            card.Verse ? "Georgia" : "Segoe UI",
-            Math.Max(8f, card.FontSize * scale),
-            card.Verse ? FontStyle.Italic : FontStyle.Bold,
-            GraphicsUnit.Pixel);
-        using var brush = new SolidBrush(Color.FromArgb((int)(alpha * 255), card.Foreground));
+        if (style.AccentBar != AccentBarSide.None)
+            DrawAccentBars(canvas, style, w, h, alpha);
 
-        if (card.Motion == GraphicMotion.Scroll)
+        DrawText(canvas, source, style, shape, state, entry.Since, now, w, h, alpha, isTicker);
+
+        canvas.Clip = outerClip;
+        if (style.BorderWidth > 0)
         {
-            var size = canvas.MeasureString(shown, font);
-            var travel = box.Width + size.Width;
-            var shift = travel - (seconds * card.Speed * scale % travel);
-            canvas.SetClip(path);
-            canvas.DrawString(shown, font, brush, box.Left + shift - size.Width, box.Top + (box.Height - size.Height) / 2);
-            canvas.ResetClip();
-            return;
+            using var pen = new Pen(WithAlpha(Hex(style.BorderHex), alpha), (float)style.BorderWidth) { LineJoin = LineJoin.Round };
+            canvas.DrawPath(pen, path);
         }
+    }
 
-        var pad = 14f * scale;
-        var inner = new RectangleF(box.X + pad, box.Y + 4f * scale, Math.Max(8f, box.Width - pad * 2), Math.Max(8f, box.Height - 8f * scale));
-        var hasSecondary = !string.IsNullOrWhiteSpace(card.Secondary);
-        var align = card.Verse || card.Style == GraphicTextStyle.Title ? StringAlignment.Center : StringAlignment.Near;
-
-        if (!hasSecondary)
+    private static RectangleF? WipeRect(OverlayWipe wipe, double visible, float w, float h)
+    {
+        if (wipe == OverlayWipe.None || visible >= 0.999)
+            return null;
+        var v = (float)Math.Clamp(visible, 0, 1);
+        return wipe switch
         {
-            var format = new StringFormat
+            OverlayWipe.LeftToRight => new RectangleF(0, 0, w * v, h),
+            OverlayWipe.RightToLeft => new RectangleF(w * (1 - v), 0, w * v, h),
+            OverlayWipe.BottomToTop => new RectangleF(0, h * (1 - v), w, h * v),
+            OverlayWipe.TopToBottom => new RectangleF(0, 0, w, h * v),
+            _ => new RectangleF(w * (1 - v) / 2f, 0, w * v, h),
+        };
+    }
+
+    private static void DrawShadow(Graphics canvas, GraphicsPath path, GraphicStylePreset style, float alpha, bool isImage)
+    {
+        switch (style.Shadow)
+        {
+            case OverlayShadow.Soft:
+                for (var i = 3; i >= 1; i--)
+                {
+                    using var m = new Matrix();
+                    m.Translate(0, 1.5f * i);
+                    using var copy = (GraphicsPath)path.Clone();
+                    copy.Transform(m);
+                    using var brush = new SolidBrush(Color.FromArgb((int)(alpha * 38), 0, 0, 0));
+                    canvas.FillPath(brush, copy);
+                }
+                break;
+            case OverlayShadow.Hard:
             {
-                Alignment = align,
-                LineAlignment = StringAlignment.Center,
-                Trimming = StringTrimming.EllipsisWord,
-            };
-            canvas.DrawString(shown, font, brush, inner, format);
+                using var m = new Matrix();
+                m.Translate(4, 4);
+                using var copy = (GraphicsPath)path.Clone();
+                copy.Transform(m);
+                using var brush = new SolidBrush(Color.FromArgb((int)(alpha * 150), 0, 0, 0));
+                canvas.FillPath(brush, copy);
+                break;
+            }
+            case OverlayShadow.Glow when !isImage:
+            {
+                var accent = Hex(style.AccentHex);
+                foreach (var (width, a) in new[] { (14f, 40), (8f, 70), (4f, 110) })
+                {
+                    using var pen = new Pen(Color.FromArgb((int)(alpha * a), accent), width) { LineJoin = LineJoin.Round };
+                    canvas.DrawPath(pen, path);
+                }
+                break;
+            }
         }
-        else
+    }
+
+    private static void DrawAccentBars(Graphics canvas, GraphicStylePreset style, float w, float h, float alpha)
+    {
+        using var brush = new SolidBrush(WithAlpha(Hex(style.AccentHex), alpha));
+        var a = (float)Math.Max(1, style.AccentWidth);
+        switch (style.AccentBar)
         {
-            using var small = new Font(font.FontFamily, Math.Max(8f, (card.FontSize - 4) * scale), FontStyle.Regular, GraphicsUnit.Pixel);
-            using var secBrush = new SolidBrush(Color.FromArgb((int)(alpha * 255), card.SecondaryForeground));
-            var primaryRect = new RectangleF(inner.X, inner.Y, inner.Width, inner.Height * 0.56f);
-            var secondaryRect = new RectangleF(inner.X, inner.Y + inner.Height * 0.56f, inner.Width, inner.Height * 0.44f);
-            var primaryFmt = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Far, Trimming = StringTrimming.EllipsisWord };
-            var secFmt = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord };
-            canvas.DrawString(shown, font, brush, primaryRect, primaryFmt);
-            canvas.DrawString(card.Secondary, small, secBrush, secondaryRect, secFmt);
+            case AccentBarSide.Left: canvas.FillRectangle(brush, 0, 0, a, h); break;
+            case AccentBarSide.Right: canvas.FillRectangle(brush, w - a, 0, a, h); break;
+            case AccentBarSide.Top: canvas.FillRectangle(brush, 0, 0, w, a); break;
+            case AccentBarSide.Bottom: canvas.FillRectangle(brush, 0, h - a, w, a); break;
+            case AccentBarSide.TopBottom:
+                canvas.FillRectangle(brush, 0, 0, w, a);
+                canvas.FillRectangle(brush, 0, h - a, w, a);
+                break;
+        }
+    }
+
+    private static void DrawText(Graphics canvas, StudioSource source, GraphicStylePreset style, GraphicShapePreset shape,
+        OverlayMotionState state, long since, long now, float w, float h, float alpha, bool isTicker)
+    {
+        var text = OverlayText.Resolve(source, DateTime.Now, source.StopwatchStartedAt);
+        if (string.IsNullOrWhiteSpace(text))
+            text = source.Name;
+        if (style.Uppercase)
+            text = text.ToUpper(French);
+        text = OverlayText.Reveal(text, state.TextReveal);
+
+        var (il, it, ir, ib) = OverlayGeometry.Insets(shape.GeometryKind, w, h, shape.SkewDeg);
+        if (style.AccentBar == AccentBarSide.Left) il += style.AccentWidth;
+        if (style.AccentBar == AccentBarSide.Right) ir += style.AccentWidth;
+
+        var size = (float)(source.FontSize > 0 ? source.FontSize : DefaultSize(style.BaseStyle));
+        var fontStyle = (style.Bold ? FontStyle.Bold : FontStyle.Regular) | (style.Italic ? FontStyle.Italic : FontStyle.Regular);
+        using var font = SafeFont(style.FontFamily, Math.Max(6f, size), fontStyle);
+        using var brush = new SolidBrush(WithAlpha(Hex(style.TextHex), alpha));
+        using var shadowBrush = new SolidBrush(Color.FromArgb((int)(alpha * 220), 0, 0, 0));
+
+        if (isTicker)
+        {
+            var visible = Math.Max(1f, w - (float)il - (float)ir);
+            var measured = canvas.MeasureString(text, font, PointF.Empty, StringFormat.GenericTypographic);
+            var travel = visible + measured.Width;
+            var speed = (float)Math.Max(20, source.ScrollSpeed);
+            var shift = (now - since) / 1000f * speed % travel;
+            using var clip = canvas.Clip;
+            canvas.SetClip(new RectangleF((float)il, 0, visible, h), CombineMode.Intersect);
+            var tx = (float)il + visible - shift;
+            var ty = (h - measured.Height) / 2f;
+            if (style.TextShadow)
+                canvas.DrawString(text, font, shadowBrush, tx + 1.5f, ty + 1.5f, StringFormat.GenericTypographic);
+            canvas.DrawString(text, font, brush, tx, ty, StringFormat.GenericTypographic);
+            canvas.Clip = clip;
+            return;
         }
 
-        canvas.ResetClip();
+        var area = new RectangleF((float)il, (float)it, Math.Max(8f, w - (float)(il + ir)), Math.Max(8f, h - (float)(it + ib)));
+        var align = style.CenterText ? StringAlignment.Center : StringAlignment.Near;
+        using var format = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord };
+
+        var secondary = source.SecondaryText ?? "";
+        if (style.Uppercase)
+            secondary = secondary.ToUpper(French);
+        using var small = SafeFont(style.FontFamily, Math.Max(6f, size * 0.72f), style.Italic ? FontStyle.Italic : FontStyle.Regular);
+        using var subBrush = new SolidBrush(WithAlpha(Hex(style.SubTextHex), alpha));
+
+        var titleSize = canvas.MeasureString(text, font, new SizeF(area.Width, area.Height), format);
+        var subSize = string.IsNullOrWhiteSpace(secondary)
+            ? SizeF.Empty
+            : canvas.MeasureString(secondary, small, new SizeF(area.Width, area.Height), format);
+        var gap = subSize.IsEmpty ? 0f : 3f;
+        var total = Math.Min(area.Height, titleSize.Height + gap + subSize.Height);
+        var top = area.Top + (area.Height - total) / 2f;
+
+        var titleRect = new RectangleF(area.Left, top, area.Width, Math.Min(titleSize.Height, area.Height));
+        if (style.TextShadow)
+            canvas.DrawString(text, font, shadowBrush, Offset(titleRect, 1.5f), format);
+        canvas.DrawString(text, font, brush, titleRect, format);
+
+        if (!subSize.IsEmpty)
+        {
+            var subRect = new RectangleF(area.Left, titleRect.Bottom + gap, area.Width, Math.Max(1f, area.Bottom - titleRect.Bottom - gap));
+            if (style.TextShadow)
+                canvas.DrawString(secondary, small, shadowBrush, Offset(subRect, 1f), format);
+            canvas.DrawString(secondary, small, subBrush, subRect, format);
+        }
     }
 
-    private static string ShownText(GraphicCard card, float seconds)
+    private static RectangleF Offset(RectangleF r, float d) => new(r.X + d, r.Y + d, r.Width, r.Height);
+
+    private static void DrawImage(Graphics canvas, string? imagePath, float w, float h, float alpha)
     {
-        if (card.Motion != GraphicMotion.Type || card.Text.Length == 0)
-            return card.Text;
-        var cycle = card.Text.Length + 28;
-        var index = (int)(seconds / 0.042f) % cycle;
-        return card.Text[..Math.Min(card.Text.Length, index)];
+        var image = CachedImage(imagePath);
+        if (image == null)
+            return;
+        // Remplissage proportionnel (comme Stretch.UniformToFill de l'aperçu).
+        var fill = Math.Max(w / image.Width, h / image.Height);
+        var dw = image.Width * fill;
+        var dh = image.Height * fill;
+        var dest = new RectangleF((w - dw) / 2f, (h - dh) / 2f, dw, dh);
+        if (alpha >= 0.999f)
+        {
+            canvas.DrawImage(image, dest);
+            return;
+        }
+        using var attributes = new ImageAttributes();
+        attributes.SetColorMatrix(new ColorMatrix { Matrix33 = alpha });
+        canvas.DrawImage(image, new[] { dest.Location, new PointF(dest.Right, dest.Top), new PointF(dest.Left, dest.Bottom) },
+            new RectangleF(0, 0, image.Width, image.Height), GraphicsUnit.Pixel, attributes);
     }
 
-    private static float MotionAlpha(GraphicMotion motion, float seconds) => motion switch
+    private static Image? CachedImage(string? path)
     {
-        GraphicMotion.Fade => 0.35f + 0.65f * (0.5f + 0.5f * MathF.Sin(seconds * 2.2f)),
-        GraphicMotion.Pulse => 0.4f + 0.6f * (0.5f + 0.5f * MathF.Sin(seconds * 4f)),
-        GraphicMotion.Slide or GraphicMotion.SlideRight or GraphicMotion.SlideUp or GraphicMotion.SoftZoom => Math.Min(1f, seconds / 0.4f),
-        _ => 1f,
+        if (string.IsNullOrWhiteSpace(path))
+            return null;
+        lock (ImageCache)
+        {
+            if (ImageCache.TryGetValue(path, out var cached))
+                return cached;
+            if (!File.Exists(path))
+                return null;
+            try
+            {
+                // Copie en mémoire : le fichier n'est pas verrouillé et n'est plus relu à chaque image.
+                using var stream = File.OpenRead(path);
+                using var loaded = Image.FromStream(stream);
+                var copy = new Bitmap(loaded);
+                ImageCache[path] = copy;
+                return copy;
+            }
+            catch
+            {
+                return null;
+            }
+        }
+    }
+
+    private static Font SafeFont(string family, float size, FontStyle style)
+    {
+        try
+        {
+            return new Font(family, size, style, GraphicsUnit.Pixel);
+        }
+        catch
+        {
+            return new Font("Segoe UI", size, style, GraphicsUnit.Pixel);
+        }
+    }
+
+    private static double DefaultSize(GraphicTextStyle style) => style switch
+    {
+        GraphicTextStyle.Title => 30,
+        GraphicTextStyle.Verse => 20,
+        GraphicTextStyle.Outline => 24,
+        _ => 16,
     };
 
-    private static GraphicsPath Shape(GraphicShape shape, RectangleF box, float scale)
+    private static Color WithAlpha(Color color, float alpha) =>
+        Color.FromArgb(Math.Clamp((int)Math.Round(color.A * alpha), 0, 255), color.R, color.G, color.B);
+
+    /// <summary>Lit #RGB, #RRGGBB ou #AARRGGBB.</summary>
+    public static Color Hex(string? hex)
     {
-        var path = new GraphicsPath();
-        if (shape == GraphicShape.Parallelogram)
+        if (string.IsNullOrWhiteSpace(hex))
+            return Color.Transparent;
+        var h = hex.Trim().TrimStart('#');
+        try
         {
-            var skew = Math.Min(28f * scale, box.Width * 0.12f);
-            path.AddPolygon(new[]
-            {
-                new PointF(box.Left + skew, box.Top),
-                new PointF(box.Right, box.Top),
-                new PointF(box.Right - skew, box.Bottom),
-                new PointF(box.Left, box.Bottom),
-            });
-            return path;
+            if (h.Length == 3)
+                h = string.Concat(h.Select(c => $"{c}{c}"));
+            if (h.Length == 6)
+                h = "FF" + h;
+            if (h.Length != 8)
+                return Color.Transparent;
+            var argb = uint.Parse(h, NumberStyles.HexNumber, CultureInfo.InvariantCulture);
+            return Color.FromArgb((int)argb);
         }
-        if (shape == GraphicShape.Chamfer)
+        catch
         {
-            var c = Math.Min(16f * scale, Math.Min(box.Width, box.Height) * 0.25f);
-            path.AddPolygon(new[]
-            {
-                new PointF(box.Left + c, box.Top),
-                new PointF(box.Right - c, box.Top),
-                new PointF(box.Right, box.Top + c),
-                new PointF(box.Right, box.Bottom - c),
-                new PointF(box.Right - c, box.Bottom),
-                new PointF(box.Left + c, box.Bottom),
-                new PointF(box.Left, box.Bottom - c),
-                new PointF(box.Left, box.Top + c),
-            });
-            return path;
-        }
-
-        var radius = shape switch
-        {
-            GraphicShape.Rounded => 16f * scale,
-            GraphicShape.AccentCard => 10f * scale,
-            GraphicShape.Circle => Math.Min(box.Width, box.Height) / 2f,
-            GraphicShape.Pill => box.Height / 2f,
-            GraphicShape.LeftTab => 14f * scale,
-            _ => 0f,
-        };
-        if (radius <= 1)
-        {
-            path.AddRectangle(box);
-            return path;
-        }
-
-        var diameter = Math.Min(radius * 2, Math.Min(box.Width, box.Height));
-        path.AddArc(box.Left, box.Top, diameter, diameter, 180, 90);
-        path.AddArc(box.Right - diameter, box.Top, diameter, diameter, 270, 90);
-        path.AddArc(box.Right - diameter, box.Bottom - diameter, diameter, diameter, 0, 90);
-        path.AddArc(box.Left, box.Bottom - diameter, diameter, diameter, 90, 90);
-        path.CloseFigure();
-        return path;
-    }
-
-    private sealed record GraphicCard(
-        string Text,
-        string Secondary,
-        string ImagePath,
-        GraphicTextStyle Style,
-        GraphicMotion Motion,
-        GraphicShape Shape,
-        float X,
-        float Y,
-        float W,
-        float H,
-        float FontSize,
-        float Speed,
-        bool Verse,
-        Color Foreground,
-        Color SecondaryForeground,
-        Color Background,
-        Color Accent,
-        long Born)
-    {
-        public static GraphicCard From(StudioSource source)
-        {
-            var style = source.TextStyle;
-            var verse = style == GraphicTextStyle.Verse;
-            var foreground = style switch
-            {
-                GraphicTextStyle.Verse => Color.FromArgb(253, 230, 138),
-                GraphicTextStyle.Glass => Color.FromArgb(15, 23, 42),
-                GraphicTextStyle.NeonModern => Color.FromArgb(224, 242, 254),
-                _ => Color.White,
-            };
-            var secondaryForeground = style switch
-            {
-                GraphicTextStyle.Glass => Color.FromArgb(51, 65, 85),
-                GraphicTextStyle.Verse => Color.FromArgb(252, 211, 77),
-                GraphicTextStyle.NeonModern => Color.FromArgb(125, 211, 252),
-                _ => Color.FromArgb(203, 213, 225),
-            };
-            var background = source.Type == SourceType.Image
-                ? Color.FromArgb(0, 0, 0, 0)
-                : style switch
-                {
-                    GraphicTextStyle.LowerThird => Color.FromArgb(236, 15, 23, 42),
-                    GraphicTextStyle.Verse => Color.FromArgb(216, 27, 19, 7),
-                    GraphicTextStyle.Glass => Color.FromArgb(216, 241, 245, 249),
-                    GraphicTextStyle.RoyalGradient => Color.FromArgb(236, 2, 132, 199),
-                    GraphicTextStyle.NeonModern => Color.FromArgb(235, 9, 13, 22),
-                    GraphicTextStyle.EeccCartouche => Color.FromArgb(238, 30, 41, 59),
-                    GraphicTextStyle.InfoRibbon => Color.FromArgb(236, 153, 27, 27),
-                    GraphicTextStyle.MinimalClean => Color.FromArgb(184, 9, 9, 11),
-                    _ => Color.FromArgb(0, 0, 0, 0),
-                };
-            var accent = source.Type == SourceType.Image
-                ? Color.FromArgb(0, 0, 0, 0)
-                : style switch
-                {
-                    GraphicTextStyle.LowerThird or GraphicTextStyle.NeonModern => Color.FromArgb(255, 56, 189, 248),
-                    GraphicTextStyle.EeccCartouche => Color.FromArgb(255, 245, 158, 11),
-                    GraphicTextStyle.InfoRibbon => Color.FromArgb(255, 239, 68, 68),
-                    _ => Color.FromArgb(0, 0, 0, 0),
-                };
-            return new GraphicCard(
-                string.IsNullOrWhiteSpace(source.TextContent) ? source.Name : source.TextContent,
-                source.SecondaryText ?? "",
-                source.ImagePath ?? "",
-                style,
-                source.Motion,
-                source.Shape,
-                (float)source.XPercent,
-                (float)source.YPercent,
-                (float)source.WidthPercent,
-                (float)source.HeightPercent,
-                source.FontSize > 0 ? (float)source.FontSize : style == GraphicTextStyle.Title ? 32 : 18,
-                (float)Math.Max(20, source.ScrollSpeed),
-                verse,
-                foreground,
-                secondaryForeground,
-                background,
-                accent,
-                Environment.TickCount64);
+            return Color.Transparent;
         }
     }
 }

@@ -3,58 +3,62 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>EECC TV — Contenu Partagé</title>
+  <meta name="theme-color" content="#ffffff" />
+  <title>EECC TV</title>
+  <link rel="icon" href="assets/logo.png" />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    rel="stylesheet"
+    href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible:wght@400;700&amp;family=Literata:opsz,wght@7..72,400;7..72,700&amp;display=swap"
+  />
   <link rel="stylesheet" href="styles.css" />
 </head>
 <body>
-  <div class="page-shell">
-    <header class="brand-header">
-      <div class="brand-badge">EECC TV</div>
-      <span class="brand-sub">Église Évangélique les Cohéritiers du Christ</span>
-    </header>
+  <header class="app-bar">
+    <div class="app-bar-inner">
+      <img src="assets/logo.png" alt="Logo de l'Église Évangélique les Cohéritiers du Christ" />
+      <span class="app-bar-title">EECC TV</span>
+      <a href="#telecharger" class="app-bar-store">Télécharger</a>
+    </div>
+  </header>
 
-    <main class="content-card" id="contentCard">
-      <div class="badge-row">
-        <span class="type-pill" id="contentTypeLabel">CONTENU EECC TV</span>
-        <span class="live-dot hidden" id="liveIndicator">● EN DIRECT</span>
-      </div>
-
-      <h1 class="content-title" id="contentTitle">Chargement du partage EECC TV…</h1>
-      <p class="content-meta" id="contentMeta"></p>
-
+  <main class="page" id="contentCard">
+    <div class="hero-frame" id="heroFrame">
       <div class="media-container" id="mediaContainer"></div>
-
-      <p class="content-body hidden" id="contentBody"></p>
-
-      <div class="actions-box">
-        <a href="#" class="btn-primary" id="btnOpenApp">Ouvrir dans l'application EECC TV</a>
-
-        <p class="download-caption">
-          Vous n'avez pas encore l'application EECC TV ? Téléchargez-la depuis votre store :
-        </p>
-        <div class="store-grid">
-          <a href="#" class="btn-store btn-android" id="btnAndroidStore" target="_blank" rel="noopener noreferrer">
-            <span class="store-icon">▶</span>
-            <span>
-              <small>Disponible sur</small>
-              <strong>Google Play (Android)</strong>
-            </span>
-          </a>
-          <a href="#" class="btn-store btn-ios" id="btnIosStore" target="_blank" rel="noopener noreferrer">
-            <span class="store-icon"></span>
-            <span>
-              <small>Télécharger sur</small>
-              <strong>App Store (iOS)</strong>
-            </span>
-          </a>
-        </div>
+      <div class="media-placeholder" aria-hidden="true">
+        <img src="assets/logo.png" alt="" />
       </div>
-    </main>
+    </div>
+
+    <p class="status-line">
+      <span class="live-label hidden" id="liveIndicator">En direct</span>
+      <span id="contentTypeLabel">Contenu partagé</span>
+    </p>
+
+    <h1 class="content-title" id="contentTitle">Chargement…</h1>
+    <p class="content-meta" id="contentMeta"></p>
+
+    <p class="content-body hidden" id="contentBody"></p>
+
+    <a href="#" class="btn-primary" id="btnOpenApp">Ouvrir dans EECC TV</a>
+
+    <h2 class="section-title" id="telecharger">Télécharger EECC TV</h2>
+    <p class="section-caption">Gratuit. Cultes en direct, Bible et prédications.</p>
+    <!-- Badges officiels fournis par Google et Apple, utilisés sans modification. -->
+    <div class="store-badges">
+      <a href="#" class="store-badge store-badge-google" id="btnAndroidStore" target="_blank" rel="noopener noreferrer">
+        <img src="assets/google-play-badge.png" alt="Disponible sur Google Play" />
+      </a>
+      <a href="#" class="store-badge store-badge-apple" id="btnIosStore" target="_blank" rel="noopener noreferrer">
+        <img src="assets/app-store-badge.svg" alt="Télécharger dans l'App Store" />
+      </a>
+    </div>
 
     <footer class="page-footer">
-      © <span id="yearNow"></span> EECC TV — Diffusion officielle &amp; Médiathèque
+      © <span id="yearNow"></span> Église Évangélique les Cohéritiers du Christ
     </footer>
-  </div>
+  </main>
 
   <script src="app.js"></script>
 </body>

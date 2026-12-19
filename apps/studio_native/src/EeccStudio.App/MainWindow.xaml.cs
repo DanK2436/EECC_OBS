@@ -285,10 +285,10 @@ namespace EeccStudio
             if (App.IsDemoMode)
             {
                 var example = (Brush)new BrushConverter().ConvertFrom("#2FE06A")!;
-                TxtStatusLive.Text = "LIVE  00:12:34";
+                TxtStatusLive.Text = "Direct 00:12:34";
                 TxtStatusLive.Foreground = Brushes.White;
                 StatusLiveDot.Foreground = example;
-                TxtStatusRec.Text = "REC  00:00:00";
+                TxtStatusRec.Text = "Enregistrement 00:00:00";
                 TxtStatusCpu.Text = "CPU : 4.8%";
                 TxtStatusFps.Text = "60.00 FPS";
                 TxtStatusFps.Foreground = example;
@@ -308,32 +308,35 @@ namespace EeccStudio
             {
                 var d = _cameraServer.StreamingDuration;
                 var clock = $"{d.Hours:D2}:{d.Minutes:D2}:{d.Seconds:D2}";
-                TxtStatusLive.Text = $"LIVE  {clock}";
+                TxtStatusLive.Text = $"Direct {clock}";
                 TxtStatusLive.Foreground = Brushes.White;
                 StatusLiveDot.Foreground = liveBrush;
                 TxtProgramDetails.Text = clock;
                 TxtProgramLiveFooter.Text = "Diffusion en cours...";
                 PgmOnAirPill.Visibility = Visibility.Visible;
+                // L'anneau rouge : le moniteur Programme s'épaissit tant que le culte est diffusé.
+                BorderProgram.BorderThickness = new Thickness(4);
             }
             else
             {
-                TxtStatusLive.Text = "LIVE  00:00:00";
+                TxtStatusLive.Text = "Direct 00:00:00";
                 TxtStatusLive.Foreground = (Brush)new BrushConverter().ConvertFrom("#C5CCD3")!;
                 StatusLiveDot.Foreground = idleBrush;
                 TxtProgramDetails.Text = "";
                 TxtProgramLiveFooter.Text = "En attente";
                 PgmOnAirPill.Visibility = Visibility.Collapsed;
+                BorderProgram.BorderThickness = new Thickness(1.5);
             }
 
             if (_cameraServer.IsRecording)
             {
                 var d = _cameraServer.RecordingDuration;
-                TxtStatusRec.Text = $"REC  {d.Hours:D2}:{d.Minutes:D2}:{d.Seconds:D2}";
+                TxtStatusRec.Text = $"Enregistrement {d.Hours:D2}:{d.Minutes:D2}:{d.Seconds:D2}";
                 TxtStatusRec.Foreground = (Brush)new BrushConverter().ConvertFrom("#FF5A5A")!;
             }
             else
             {
-                TxtStatusRec.Text = "REC  00:00:00";
+                TxtStatusRec.Text = "Enregistrement 00:00:00";
                 TxtStatusRec.Foreground = (Brush)new BrushConverter().ConvertFrom("#C5CCD3")!;
             }
 
@@ -964,10 +967,10 @@ namespace EeccStudio
         {
             if (snapshot.TvIsLive)
             {
-                BtnToggleStream.Content = "■   Arrêter le streaming";
-                BtnToggleStream.Background = (Brush)new BrushConverter().ConvertFrom("#DC2626");
+                BtnToggleStream.Content = "Arrêter la diffusion";
+                BtnToggleStream.Background = (Brush)new BrushConverter().ConvertFrom("#E03232");
                 BtnToggleStream.Foreground = Brushes.White;
-                BadgeLiveIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#DC2626");
+                BadgeLiveIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#E03232");
                 TxtLiveBadge.Text = snapshot.Summary;
                 TxtLiveBadge.Foreground = Brushes.White;
                 PgmOnAirPill.Visibility = Visibility.Visible;
@@ -976,11 +979,11 @@ namespace EeccStudio
                 return;
             }
 
-            BtnToggleStream.Content = "▶   Démarrer le Streaming";
-            BtnToggleStream.Background = (Brush)new BrushConverter().ConvertFrom("#1877F2");
+            BtnToggleStream.Content = "Démarrer la diffusion";
+            BtnToggleStream.Background = (Brush)new BrushConverter().ConvertFrom("#2089E6");
             BtnToggleStream.Foreground = Brushes.White;
             BadgeLiveIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#21262D");
-            TxtLiveBadge.Text = "HORS LIGNE";
+            TxtLiveBadge.Text = "Hors antenne";
             TxtLiveBadge.Foreground = (Brush)new BrushConverter().ConvertFrom("#8B949E");
             PgmOnAirPill.Visibility = Visibility.Collapsed;
             TxtProgramLiveFooter.Text = "En attente";
@@ -1015,10 +1018,10 @@ namespace EeccStudio
 
                 _cameraServer.StartRecording();
                 BtnToggleRecord.Content = "Arrêter l'enregistrement";
-                BtnToggleRecord.Foreground = (Brush)new BrushConverter().ConvertFrom("#EF4444");
+                BtnToggleRecord.Foreground = (Brush)new BrushConverter().ConvertFrom("#E03232");
 
-                BadgeRecIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#DC2626");
-                TxtRecBadge.Text = "REC MASTER : ACTIF (50 Mbps)";
+                BadgeRecIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#E03232");
+                TxtRecBadge.Text = "Enregistrement en cours";
                 TxtRecBadge.Foreground = Brushes.White;
             }
             else
@@ -1030,7 +1033,7 @@ namespace EeccStudio
                 BtnToggleRecord.Foreground = (Brush)new BrushConverter().ConvertFrom("#F0F6FC");
 
                 BadgeRecIndicator.Background = (Brush)new BrushConverter().ConvertFrom("#21262D");
-                TxtRecBadge.Text = "REC : OFF";
+                TxtRecBadge.Text = "Pas d'enregistrement";
                 TxtRecBadge.Foreground = (Brush)new BrushConverter().ConvertFrom("#8B949E");
 
                 var masterPath = _masterRecorder?.CurrentRecordingFilePath;
@@ -1278,7 +1281,7 @@ namespace EeccStudio
             }
             else
             {
-                MessageBox.Show("Veuillez sélectionner une source dans le dock Sources.", "Propriétés OBS Studio", MessageBoxButton.OK, MessageBoxImage.Information);
+                MessageBox.Show("Veuillez sélectionner une source dans le dock Sources.", "Propriétés de la source", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 

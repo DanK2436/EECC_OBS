@@ -101,7 +101,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
                     shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
                   ),
                   icon: const Icon(Icons.login_rounded),
-                  label: const Text('Créer un compte ou Se connecter'),
+                  label: const Text('Se connecter ou créer un compte'),
                   onPressed: () {
                     Navigator.of(context).push(
                       MaterialPageRoute(
@@ -153,7 +153,7 @@ class _ProfileScreenState extends State<ProfileScreen> {
             const SizedBox(height: 24),
             Text(
               '${EeccConfig.appName} v${EeccConfig.appVersion}',
-              style: const TextStyle(fontSize: 12, color: EeccColors.slateLight),
+              style: const TextStyle(fontSize: 13, color: EeccColors.textSecondary),
             ),
           ],
         ),

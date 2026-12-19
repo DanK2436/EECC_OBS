@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:mobile_scanner/mobile_scanner.dart';
 
 import '../constants/colors.dart';
+import '../constants/typography.dart';
 import '../models/session_config.dart';
 import 'camera_active_screen.dart';
 
@@ -54,21 +55,16 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       context: context,
       builder: (context) => AlertDialog(
         backgroundColor: EeccCamColors.surface,
-        title: const Text('Se connecter à ce Studio ?', style: TextStyle(color: Colors.white)),
+        title: Text('Se relier à ${config.studioName} ?'),
         content: Column(
           mainAxisSize: MainAxisSize.min,
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Text(
-              'Se connecter à ${config.studioName} (${config.studioIp}:${config.port}) ?',
-              style: const TextStyle(color: Colors.white),
-            ),
-            const SizedBox(height: 8),
-            Text(
               config.routerGateway != null
-                  ? 'Liaison via routeur (${config.routerGateway}) synchronisée avec Supabase (${config.sessionCode ?? "session active"}).'
-                  : 'Liaison directe routeur/Wi-Fi synchronisée avec EECC Studio.',
-              style: const TextStyle(color: EeccCamColors.textSecondary, fontSize: 12),
+                  ? 'Régie à l\'adresse ${config.studioIp}:${config.port}, par le routeur ${config.routerGateway}.'
+                  : 'Régie à l\'adresse ${config.studioIp}:${config.port}, sur le même Wi-Fi.',
+              style: CamType.caption(),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -108,7 +104,7 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
       appBar: AppBar(
         backgroundColor: Colors.transparent,
         foregroundColor: Colors.white,
-        title: const Text('Scanner le QR Code EECC Studio', style: TextStyle(fontSize: 16)),
+        title: const Text('Scanner le QR de la régie'),
       ),
       body: Stack(
         alignment: Alignment.center,
@@ -119,8 +115,8 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             errorBuilder: (context, error, child) {
               final denied = error.errorCode == MobileScannerErrorCode.permissionDenied;
               final message = denied
-                  ? 'Autorisation caméra refusée. Ouvrez les réglages du téléphone pour scanner le QR.'
-                  : 'Caméra de scan indisponible : ${error.errorCode.name}.';
+                  ? 'L\'accès à la caméra est refusé. Autorisez-le dans les réglages du téléphone, puis revenez scanner.'
+                  : 'La caméra ne démarre pas (${error.errorCode.name}). Fermez les autres applis photo puis réessayez.';
               return ColoredBox(
                 color: Colors.black,
                 child: Center(
@@ -145,9 +141,9 @@ class _QrScannerScreenState extends State<QrScannerScreen> {
             right: 24,
             bottom: 48,
             child: Text(
-              'Pointez vers le QR affiché dans EECC Studio. Aucun code de démonstration n\'est proposé.',
+              'Visez le QR « Connecter un téléphone » affiché sur le PC de la régie.',
               textAlign: TextAlign.center,
-              style: const TextStyle(color: Colors.white, fontSize: 13),
+              style: CamType.ui(size: 15, weight: FontWeight.w700),
             ),
           ),
         ],

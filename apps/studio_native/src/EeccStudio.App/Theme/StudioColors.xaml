@@ -79,10 +79,10 @@
         <Setter Property="Foreground" Value="{StaticResource ObsTextWhite}"/>
         <Setter Property="BorderBrush" Value="{StaticResource ObsButtonBorder}"/>
         <Setter Property="BorderThickness" Value="1"/>
-        <Setter Property="Height" Value="32"/>
+        <Setter Property="Height" Value="34"/>
         <Setter Property="Margin" Value="4,2"/>
         <Setter Property="Padding" Value="10,4"/>
-        <Setter Property="FontSize" Value="12"/>
+        <Setter Property="FontSize" Value="13"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
         <Setter Property="Cursor" Value="Hand"/>
         <Setter Property="Template">
@@ -146,7 +146,9 @@
     <Style x:Key="ObsDockHeaderStyle" TargetType="TextBlock">
         <Setter Property="Foreground" Value="{StaticResource ObsTextPrimary}"/>
         <Setter Property="FontWeight" Value="SemiBold"/>
-        <Setter Property="FontSize" Value="11"/>
+        <Setter Property="FontSize" Value="13"/>
+        <!-- En-têtes de docks : Bahnschrift condensée, casse de phrase (jamais de capitales espacées). -->
+        <Setter Property="FontFamily" Value="Bahnschrift SemiCondensed, Bahnschrift, Segoe UI"/>
         <Setter Property="VerticalAlignment" Value="Center"/>
         <Setter Property="Margin" Value="8,5"/>
     </Style>

@@ -5,7 +5,7 @@
         Height="780" Width="1080"
         MinHeight="650" MinWidth="850"
         WindowStartupLocation="CenterOwner"
-        FontFamily="Segoe UI"
+        FontFamily="Bahnschrift, Segoe UI"
         Background="#14151C"
         Foreground="#F0F6FC"
         ResizeMode="CanResize">
@@ -107,7 +107,7 @@
                     </Grid.ColumnDefinitions>
                     <Border Background="#161B22" BorderBrush="#30363D" BorderThickness="1" CornerRadius="8" Padding="22">
                         <StackPanel>
-                            <TextBlock Text="CULTE EN DIRECT" FontSize="11" FontWeight="Bold" Foreground="#E03232"/>
+                            <TextBlock Text="Culte en direct" FontSize="13" FontWeight="SemiBold" Foreground="#E03232"/>
                             <TextBlock Text="Publier sur EECC TV (Cloud Supabase)" FontSize="24" FontWeight="SemiBold" Foreground="White" Margin="0,6,0,8"/>
                             <TextBlock Text="Le flux est relayé et publié directement sur Supabase Cloud afin que tous les fidèles reçoivent le direct sur EECC TV, quel que soit leur réseau."
                                        Foreground="#94A3B8" TextWrapping="Wrap" Margin="0,0,0,18"/>

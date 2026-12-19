@@ -15,7 +15,7 @@
         </Grid.RowDefinitions>
 
         <StackPanel Grid.Row="0" Margin="0,0,0,12">
-            <TextBlock Text="CHOISIR LA DIFFUSION" FontWeight="Black" FontSize="16" Foreground="#FFFFFF"/>
+            <TextBlock Text="Choisir la diffusion" FontWeight="SemiBold" FontSize="20" Foreground="#FFFFFF"/>
             <TextBlock TextWrapping="Wrap" Foreground="#8B949E" FontSize="12" Margin="0,6,0,0"
                        Text="EECC TV est toujours une destination. Le direct ne démarre pas tant que ce choix n'est pas confirmé. Aucune clé n'est affichée en clair."/>
         </StackPanel>

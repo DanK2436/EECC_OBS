@@ -45,14 +45,14 @@ class _ManualConnectDialogState extends State<ManualConnectDialog> {
   Widget build(BuildContext context) {
     return AlertDialog(
       backgroundColor: EeccCamColors.surface,
-      title: const Text('Coller le code du Studio', style: TextStyle(color: Colors.white, fontSize: 18)),
+      title: const Text('Coller le code de connexion'),
       content: SingleChildScrollView(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             const Text(
-              'Dans EECC Studio, utilisez « Copier le code ». Collez-le ici. Aucune adresse ni aucun jeton n\'est proposé par défaut.',
-              style: TextStyle(color: EeccCamColors.textSecondary, fontSize: 12),
+              'Dans EECC Studio, cliquez sur « Copier le code », puis collez-le ci-dessous.',
+              style: TextStyle(color: EeccCamColors.textSecondary, fontSize: 15, height: 1.45),
             ),
             const SizedBox(height: 12),
             TextField(
@@ -61,7 +61,7 @@ class _ManualConnectDialogState extends State<ManualConnectDialog> {
               maxLines: 6,
               style: const TextStyle(color: Colors.white, fontSize: 12),
               decoration: const InputDecoration(
-                labelText: 'Code JSON du QR',
+                labelText: 'Code de connexion',
                 labelStyle: TextStyle(color: EeccCamColors.textSecondary),
               ),
             ),
@@ -76,7 +76,7 @@ class _ManualConnectDialogState extends State<ManualConnectDialog> {
             ),
             if (_error != null) ...[
               const SizedBox(height: 12),
-              Text(_error!, style: const TextStyle(color: EeccCamColors.tallyProgram, fontSize: 12)),
+              Text(_error!, style: const TextStyle(color: EeccCamColors.telemetryGauge, fontSize: 13, fontWeight: FontWeight.w700)),
             ],
           ],
         ),

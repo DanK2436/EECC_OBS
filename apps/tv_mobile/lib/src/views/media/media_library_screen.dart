@@ -3,6 +3,7 @@ import 'package:just_audio/just_audio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import '../../constants/colors.dart';
+import '../../constants/typography.dart';
 import '../../models/podcast_model.dart';
 import '../../services/content_engagement_service.dart';
 import '../../services/supabase_cms_service.dart';
@@ -133,23 +134,17 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       child: Scaffold(
         backgroundColor: EeccColors.background,
         appBar: AppBar(
-          backgroundColor: EeccColors.surface,
-          elevation: 0,
-          title: const Text(
-            'Médiathèque EECC TV',
-            style: TextStyle(fontWeight: FontWeight.bold, color: EeccColors.textMain),
-          ),
+          title: const Text('Médiathèque'),
           actions: [
             IconButton(
-              icon: const Icon(Icons.refresh_rounded, color: EeccColors.slate),
+              tooltip: 'Actualiser',
+              icon: const Icon(Icons.refresh_rounded, color: EeccColors.textSecondary),
               onPressed: _loadAllContent,
             ),
           ],
           bottom: const TabBar(
             isScrollable: true,
-            labelColor: EeccColors.primary,
-            unselectedLabelColor: EeccColors.textSecondary,
-            indicatorColor: EeccColors.primary,
+            tabAlignment: TabAlignment.start,
             tabs: [
               Tab(text: 'Podcasts'),
               Tab(text: 'Capsules audio'),
@@ -189,15 +184,16 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
     return RefreshIndicator(
       onRefresh: _loadAllContent,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        separatorBuilder: (_, __) => const Divider(),
         itemCount: _podcasts.length,
         itemBuilder: (context, index) {
           final p = _podcasts[index];
           final isCurrent = _currentlyPlayingId == p.id;
           return _mediaCard(
             title: p.title,
-            subtitle: '${p.speaker} • ${p.formattedDuration}',
+            subtitle: '${p.speaker}, ${p.formattedDuration}',
             isCurrent: isCurrent,
             isPlaying: isCurrent && _isPlaying,
             onPlay: () => _playOrToggleAudio(
@@ -231,8 +227,9 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
     return RefreshIndicator(
       onRefresh: _loadAllContent,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        separatorBuilder: (_, __) => const Divider(),
         itemCount: _audioSummaries.length,
         itemBuilder: (context, index) {
           final a = _audioSummaries[index];
@@ -240,7 +237,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
           return _mediaCard(
             title: a.title,
             subtitle: a.description != null && a.description!.isNotEmpty
-                ? '${a.speaker} • ${a.description}'
+                ? '${a.speaker}. ${a.description}'
                 : a.speaker,
             isCurrent: isCurrent,
             isPlaying: isCurrent && _isPlaying,
@@ -275,27 +272,25 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
     return RefreshIndicator(
       onRefresh: _loadAllContent,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        separatorBuilder: (_, __) => const Divider(),
         itemCount: _shortVideos.length,
         itemBuilder: (context, index) {
           final v = _shortVideos[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: EeccColors.border),
-            ),
-            child: ListTile(
-              contentPadding: const EdgeInsets.all(12),
-              leading: CircleAvatar(
-                backgroundColor: EeccColors.primary.withOpacity(0.1),
-                child: const Icon(Icons.play_arrow_rounded, color: EeccColors.primary),
+          return ListTile(
+              contentPadding: EdgeInsets.zero,
+              leading: Container(
+                width: 44,
+                height: 44,
+                decoration: BoxDecoration(color: EeccColors.primary, borderRadius: BorderRadius.circular(10)),
+                child: const Icon(Icons.play_arrow_rounded, color: Colors.white),
               ),
-              title: Text(v.title, style: const TextStyle(fontWeight: FontWeight.bold)),
+              title: Text(v.title, maxLines: 2, overflow: TextOverflow.ellipsis),
               subtitle: Text(v.description ?? v.speaker ?? 'Clip EECC TV', maxLines: 2, overflow: TextOverflow.ellipsis),
               trailing: IconButton(
-                icon: const Icon(Icons.share_rounded, color: EeccColors.primary),
+                tooltip: 'Partager',
+                icon: const Icon(Icons.share_rounded, color: EeccColors.textSecondary),
                 onPressed: () => _engagement.shareContent(
                   contentType: 'short_video',
                   contentId: v.id,
@@ -307,7 +302,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                 _engagement.recordView('short_video', v.id, v.title);
                 if (v.videoUrl.isNotEmpty) _openUrl(v.videoUrl);
               },
-            ),
           );
         },
       ),
@@ -320,30 +314,26 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
     return RefreshIndicator(
       onRefresh: _loadAllContent,
-      child: ListView.builder(
-        padding: const EdgeInsets.all(16),
+      child: ListView.separated(
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
+        separatorBuilder: (_, __) => const Divider(),
         itemCount: _sermonTexts.length,
         itemBuilder: (context, index) {
           final s = _sermonTexts[index];
-          return Card(
-            margin: const EdgeInsets.only(bottom: 12),
-            shape: RoundedRectangleBorder(
-              borderRadius: BorderRadius.circular(14),
-              side: const BorderSide(color: EeccColors.border),
-            ),
-            child: Padding(
-              padding: const EdgeInsets.all(14),
+          return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 12),
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  Text(s.title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  Text(s.title, style: EeccType.ui(size: 18, weight: FontWeight.w700, height: 1.3)),
                   const SizedBox(height: 4),
-                  Text(
-                    '${s.speaker}${s.scriptureRefs != null && s.scriptureRefs!.isNotEmpty ? ' • ${s.scriptureRefs}' : ''}',
-                    style: const TextStyle(fontSize: 12, color: EeccColors.primary, fontWeight: FontWeight.w600),
-                  ),
+                  Text(s.speaker, style: EeccType.ui(size: 13, weight: FontWeight.w700, color: EeccColors.primary)),
+                  if (s.scriptureRefs != null && s.scriptureRefs!.isNotEmpty) ...[
+                    const SizedBox(height: 2),
+                    Text(s.scriptureRefs!, style: EeccType.scripture(size: 14, color: EeccColors.goldLiturgical, height: 1.4)),
+                  ],
                   const SizedBox(height: 8),
-                  Text(s.summary, maxLines: 3, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 13, color: EeccColors.textSecondary, height: 1.4)),
+                  Text(s.summary, maxLines: 3, overflow: TextOverflow.ellipsis, style: EeccType.body().copyWith(color: EeccColors.textSecondary)),
                   const SizedBox(height: 10),
                   Row(
                     children: [
@@ -358,7 +348,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                       const Spacer(),
                       IconButton(
                         tooltip: 'Commentaires',
-                        icon: const Icon(Icons.comment_outlined, color: EeccColors.slate),
+                        icon: const Icon(Icons.comment_outlined, color: EeccColors.textSecondary),
                         onPressed: () => ContentCommentsPanel.showSheet(
                           context,
                           contentType: 'sermon_text',
@@ -380,7 +370,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
                   ),
                 ],
               ),
-            ),
           );
         },
       ),
@@ -397,13 +386,13 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
             crossAxisAlignment: CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(sermon.speaker, style: const TextStyle(fontWeight: FontWeight.bold, color: EeccColors.primary)),
+              Text(sermon.speaker, style: EeccType.ui(size: 15, weight: FontWeight.w700, color: EeccColors.primary)),
               if (sermon.scriptureRefs != null && sermon.scriptureRefs!.isNotEmpty) ...[
                 const SizedBox(height: 4),
-                Text(sermon.scriptureRefs!, style: const TextStyle(fontStyle: FontStyle.italic, fontSize: 12)),
+                Text(sermon.scriptureRefs!, style: EeccType.scripture(size: 15, color: EeccColors.goldLiturgical, height: 1.4)),
               ],
               const Divider(height: 16),
-              Text(sermon.fullTranscript?.isNotEmpty == true ? sermon.fullTranscript! : sermon.summary, style: const TextStyle(height: 1.5)),
+              Text(sermon.fullTranscript?.isNotEmpty == true ? sermon.fullTranscript! : sermon.summary, style: EeccType.body().copyWith(height: 1.55)),
             ],
           ),
         ),
@@ -414,6 +403,8 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     );
   }
 
+  /// Une ligne de liste : lecture à gauche, titre, puis commenter / partager en icônes.
+  /// L'élément en cours d'écoute passe en bleu d'action.
   Widget _mediaCard({
     required String title,
     required String subtitle,
@@ -423,56 +414,49 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     required VoidCallback onComment,
     required VoidCallback onShare,
   }) {
-    return Container(
-      margin: const EdgeInsets.only(bottom: 12),
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: EeccColors.surface,
-        borderRadius: BorderRadius.circular(16),
-        border: Border.all(
-          color: isCurrent ? EeccColors.primaryLight : EeccColors.border,
-          width: isCurrent ? 2 : 1,
-        ),
-      ),
-      child: Column(
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 8),
+      child: Row(
         children: [
-          Row(
-            children: [
-              IconButton(
-                icon: Icon(
-                  isCurrent && isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
-                  color: EeccColors.primary,
-                  size: 42,
-                ),
-                onPressed: onPlay,
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.start,
-                  children: [
-                    Text(title, style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15, color: EeccColors.textMain)),
-                    const SizedBox(height: 3),
-                    Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: const TextStyle(fontSize: 12, color: EeccColors.textSecondary)),
-                  ],
-                ),
-              ),
-            ],
+          IconButton(
+            tooltip: isCurrent && isPlaying ? 'Mettre en pause' : 'Écouter',
+            iconSize: 44,
+            padding: EdgeInsets.zero,
+            icon: Icon(
+              isCurrent && isPlaying ? Icons.pause_circle_filled_rounded : Icons.play_circle_fill_rounded,
+              color: isCurrent ? EeccColors.primaryLight : EeccColors.primary,
+            ),
+            onPressed: onPlay,
           ),
-          Row(
-            mainAxisAlignment: MainAxisAlignment.end,
-            children: [
-              TextButton.icon(
-                icon: const Icon(Icons.comment_outlined, size: 17),
-                label: const Text('Commenter'),
-                onPressed: onComment,
-              ),
-              TextButton.icon(
-                icon: const Icon(Icons.share_rounded, size: 17),
-                label: const Text('Partager'),
-                onPressed: onShare,
-              ),
-            ],
+          const SizedBox(width: 8),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: EeccType.ui(
+                    size: 15,
+                    weight: FontWeight.w700,
+                    color: isCurrent ? EeccColors.primaryLight : EeccColors.textMain,
+                  ),
+                ),
+                const SizedBox(height: 2),
+                Text(subtitle, maxLines: 2, overflow: TextOverflow.ellipsis, style: EeccType.caption()),
+              ],
+            ),
+          ),
+          IconButton(
+            tooltip: 'Commenter',
+            icon: const Icon(Icons.comment_outlined, color: EeccColors.textSecondary),
+            onPressed: onComment,
+          ),
+          IconButton(
+            tooltip: 'Partager',
+            icon: const Icon(Icons.share_rounded, color: EeccColors.textSecondary),
+            onPressed: onShare,
           ),
         ],
       ),
@@ -482,7 +466,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
   Widget _emptyState(String message) => Center(
         child: Padding(
           padding: const EdgeInsets.all(24),
-          child: Text(message, textAlign: TextAlign.center, style: const TextStyle(color: EeccColors.textSecondary)),
+          child: Text(message, textAlign: TextAlign.center, style: EeccType.caption()),
         ),
       );
 
@@ -491,9 +475,6 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
       padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
       decoration: BoxDecoration(
         color: EeccColors.primaryDark,
-        boxShadow: [
-          BoxShadow(color: Colors.black.withOpacity(0.2), blurRadius: 10, offset: const Offset(0, -3)),
-        ],
       ),
       child: SafeArea(
         top: false,

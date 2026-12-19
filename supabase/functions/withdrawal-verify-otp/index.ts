@@ -31,6 +31,15 @@ serve(async (req) => {
     const maishapaySecretKey = Deno.env.get("MAISHAPAY_SECRET_KEY");
     const maishapayApiUrl = Deno.env.get("MAISHAPAY_API_URL") || "https://api.maishapay.net/v1";
 
+    // Sans clé Maishapay, aucun argent ne peut partir : on refuse avant de
+    // consommer le code, au lieu de marquer le retrait « completed » à tort.
+    if (!maishapaySecretKey) {
+      return new Response(
+        JSON.stringify({ error: "Décaissement non configuré : MAISHAPAY_SECRET_KEY manque côté serveur. Aucun retrait n'a été effectué." }),
+        { status: 503, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     const authHeader = req.headers.get("Authorization");
     if (!authHeader) {
       return new Response(JSON.stringify({ error: "Non autorisé" }), {
@@ -51,14 +60,15 @@ serve(async (req) => {
     }
 
     // Vérifier les permissions du rôle (Trésorier ou Admin)
-    const { data: userRole } = await supabaseClient
+    // .limit(1) : un compte peut être admin ET trésorier (deux lignes).
+    const { data: userRoles } = await supabaseClient
       .from("user_roles")
       .select("role")
       .eq("user_id", user.id)
       .in("role", ["treasurer", "admin"])
-      .single();
+      .limit(1);
 
-    if (!userRole) {
+    if (!userRoles || userRoles.length === 0) {
       return new Response(JSON.stringify({ error: "Permissions insuffisantes (Rôle Trésorier requis)" }), {
         status: 403,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -173,6 +183,35 @@ serve(async (req) => {
       p_metadata: { reference: withdrawal.reference },
     });
 
+    // Nouveau contrôle du solde au moment du décaissement : d'autres retraits
+    // ont pu être engagés depuis la création de cette demande.
+    const { data: available, error: balanceError } = await supabaseClient.rpc(
+      "treasury_available_balance",
+      { p_currency: withdrawal.currency, p_exclude_withdrawal: withdrawal_id },
+    );
+    if (balanceError) throw balanceError;
+
+    if (Math.round(Number(withdrawal.amount_gross) * 100) > Math.round(Number(available ?? 0) * 100)) {
+      const reason = "Solde insuffisant au moment du décaissement";
+      await supabaseClient
+        .from("withdrawal_requests")
+        .update({ status: "failed", failure_reason: reason, processed_at: new Date().toISOString() })
+        .eq("id", withdrawal_id);
+
+      await supabaseClient.rpc("log_audit_event", {
+        p_actor_id: user.id,
+        p_action: "WITHDRAWAL_FAILED",
+        p_entity_type: "withdrawal_requests",
+        p_entity_id: withdrawal_id,
+        p_metadata: { reference: withdrawal.reference, reason, available, currency: withdrawal.currency },
+      });
+
+      return new Response(
+        JSON.stringify({ success: false, status: "failed", error: reason, available }),
+        { status: 400, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
+
     // Passer à l'état de traitement auprès de Maishapay
     await supabaseClient
       .from("withdrawal_requests")
@@ -181,8 +220,9 @@ serve(async (req) => {
 
     // Déclenchement de l'ordre de décaissement (Disbursement) auprès de Maishapay si configuré
     let providerSuccess = false;
-    let providerRef = `MP-TX-${Date.now()}`;
-    let failureMsg = null;
+    // Seule une référence renvoyée par Maishapay est enregistrée (jamais inventée).
+    let providerRef: string | null = null;
+    let failureMsg: string | null = null;
 
     if (maishapaySecretKey) {
       try {
@@ -195,7 +235,8 @@ serve(async (req) => {
           body: JSON.stringify({
             reference: withdrawal.reference,
             amount: withdrawal.amount_net,
-            currency: withdrawal.currency,
+            // Libellés stockés -> codes ISO 4217 attendus par le prestataire
+            currency: ({ FCFA: "XAF", FC: "CDF" } as Record<string, string>)[withdrawal.currency] ?? withdrawal.currency,
             destination_account: withdrawal.destination_account,
             provider: withdrawal.destination_provider,
           }),
@@ -204,7 +245,7 @@ serve(async (req) => {
         if (maishaRes.ok) {
           const maishaData = await maishaRes.json();
           providerSuccess = true;
-          providerRef = maishaData.transaction_id || providerRef;
+          providerRef = maishaData.transaction_id || maishaData.transactionId || null;
         } else {
           const errBody = await maishaRes.text();
           failureMsg = `Erreur prestataire: ${errBody}`;
@@ -212,10 +253,6 @@ serve(async (req) => {
       } catch (pErr) {
         failureMsg = (pErr as Error).message;
       }
-    } else {
-      // Mode simulation si la clé n'est pas encore liée
-      providerSuccess = true;
-      providerRef = `SIMULATED-${Date.now()}`;
     }
 
     const finalStatus = providerSuccess ? "completed" : "failed";

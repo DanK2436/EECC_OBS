@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
 import '../constants/colors.dart';
+import '../constants/typography.dart';
 import '../models/live_camera_settings.dart';
 import '../models/session_config.dart';
 import '../pairing/studio_link_phase.dart';
@@ -65,7 +66,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
   // Configuration Haute Performance (1080p continu à 30-60 FPS sans saturation)
   ResolutionPreset _currentResolution = ResolutionPreset.high;
-  int _targetFps = 60;
+  // Cadence réellement tenable en JPEG sur le Wi-Fi local : au-delà, les images
+  // s'accumulent dans le téléphone et le flux se fige.
+  int _targetFps = 25;
+  DateTime _lastFrameSentAt = DateTime.fromMillisecondsSinceEpoch(0);
   bool _isFlipped180 = false;
   bool _showRuleOfThirds = false;
 
@@ -262,7 +266,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
         debugPrint('WebRTC Notice: $err');
       },
     );
-    _webrtcService?.initialize();
+    // WebRTC non utilisé : ce service n'ouvre aucune connexion réelle et
+    // remplaçait les vraies mesures par des valeurs fictives.
 
     _connectionService.setResolution(_getResolutionLabel(_currentResolution));
     _connectionService.connect();
@@ -276,13 +281,6 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
   Future<void> _startContinuousStreaming() async {
     _isStreamingFrames = true;
-    _webrtcService?.startStream(
-      resolution: _getResolutionLabel(_currentResolution),
-      targetFps: _targetFps,
-      maxBitrateKbps: 50000,
-      isFrontCamera: _selectedCameraIndex == 1,
-      enableAudio: !_liveSettings.isMuted,
-    );
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
     if (controller.value.isStreamingImages) return;
@@ -303,6 +301,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
   Future<void> _onSensorFrame(CameraImage image) async {
     if (!_isStreamingFrames || !_isConnected || _isCapturing) return;
+    // Cadence régulière : on saute les images reçues trop tôt au lieu de les empiler.
+    final now = DateTime.now();
+    if (now.difference(_lastFrameSentAt).inMilliseconds < (1000 / _targetFps).floor()) return;
+    _lastFrameSentAt = now;
     _isCapturing = true;
     try {
       if (image.format.group == ImageFormatGroup.jpeg && image.planes.isNotEmpty) {
@@ -319,7 +321,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
           'yRowStride': image.planes[0].bytesPerRow,
           'uvRowStride': image.planes[1].bytesPerRow,
           'uvPixelStride': image.planes[1].bytesPerPixel ?? 1,
-          'quality': 80,
+          'quality': 85,
         });
         if (jpeg != null && jpeg.isNotEmpty) {
           _connectionService.sendVideoFrame(jpeg);
@@ -462,16 +464,18 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   }
 
   String _getTallyLabel() {
-    if (_phase != StudioLinkPhase.connected) return 'STANDBY';
+    if (_phase != StudioLinkPhase.connected) return 'Non relié à la régie';
     switch (_tally) {
       case TallyState.program:
-        return 'ANTENNE (LIVE)';
+        return 'À l\'antenne';
       case TallyState.preview:
-        return 'PRÉVISUALISATION';
+        return 'En aperçu';
       case TallyState.standby:
-        return 'EN ATTENTE';
+        return 'En attente';
     }
   }
+
+  bool get _onAir => _phase == StudioLinkPhase.connected && _tally == TallyState.program;
 
   @override
   Widget build(BuildContext context) {
@@ -513,7 +517,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                 child: Text(
                   _cameraErrorMessage!,
                   textAlign: TextAlign.center,
-                  style: const TextStyle(color: EeccCamColors.tallyProgram, fontSize: 16),
+                  style: CamType.ui(size: 15, height: 1.45),
                 ),
               ),
             )
@@ -528,47 +532,55 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
               ),
             ),
 
-          // 2. CADRE TALLY
+          // 2. CADRE D'ÉTAT : l'anneau rouge du logo EECC quand on est à l'antenne.
+          // Épais (12 px) pour être vu à 5 m ; vert fin en aperçu ; presque invisible en attente.
           Positioned.fill(
             child: IgnorePointer(
               child: Container(
                 decoration: BoxDecoration(
+                  borderRadius: BorderRadius.circular(_onAir ? 28 : 0),
                   border: Border.all(
                     color: tallyColor,
-                    width: _tally == TallyState.program ? 6 : 3,
+                    width: _onAir ? 12 : (_tally == TallyState.preview && _phase == StudioLinkPhase.connected ? 5 : 2),
                   ),
                 ),
               ),
             ),
           ),
 
-          // 3. BARRE TALLY SUPÉRIEURE
+          // 3. ÉTAT EN UN MOT, en haut au centre
           SafeArea(
             child: Align(
               alignment: Alignment.topCenter,
               child: Container(
-                margin: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                margin: EdgeInsets.symmetric(horizontal: 16, vertical: _onAir ? 18 : 10),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 9),
                 decoration: BoxDecoration(
                   color: tallyColor,
-                  borderRadius: BorderRadius.circular(20),
+                  borderRadius: BorderRadius.circular(24),
                 ),
                 child: Row(
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    const CircleAvatar(radius: 5, backgroundColor: Colors.white),
-                    const SizedBox(width: 8),
-                    Text(
-                      _getTallyLabel(),
-                      style: const TextStyle(color: Colors.white, fontWeight: FontWeight.w900, fontSize: 12, letterSpacing: 1),
+                    // L'anneau : creux à l'antenne (comme le logo), point plein sinon.
+                    Container(
+                      width: 14,
+                      height: 14,
+                      decoration: BoxDecoration(
+                        shape: BoxShape.circle,
+                        color: _onAir ? Colors.transparent : Colors.white,
+                        border: Border.all(color: Colors.white, width: 3),
+                      ),
                     ),
                     const SizedBox(width: 10),
-                    if (_supabaseSynced)
-                      Container(
-                        padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 2),
-                        decoration: BoxDecoration(color: Colors.black38, borderRadius: BorderRadius.circular(10)),
-                        child: const Text('Routeur + Supabase', style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 10, fontWeight: FontWeight.bold)),
+                    Text(_getTallyLabel(), style: CamType.ui(size: 18, weight: FontWeight.w700)),
+                    if (_supabaseSynced) ...[
+                      const SizedBox(width: 10),
+                      Tooltip(
+                        message: 'Réglages synchronisés avec la régie',
+                        child: const Icon(Icons.cloud_done_rounded, color: Colors.white, size: 18),
                       ),
+                    ],
                   ],
                 ),
               ),
@@ -612,14 +624,14 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                     const SizedBox(height: 10),
                     _buildActionButton(
                       icon: Icons.flip_camera_ios,
-                      label: 'Bascule',
+                      label: 'Retourner',
                       isActive: false,
                       onTap: _switchCamera,
                     ),
                     const SizedBox(height: 10),
                     _buildActionButton(
-                      icon: Icons.speed_rounded,
-                      label: '16K/300',
+                      icon: Icons.high_quality_rounded,
+                      label: 'Qualité',
                       isActive: false,
                       onTap: _showHighSpeedSettingsModal,
                     ),
@@ -670,12 +682,12 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                           Flexible(
                             child: Text(
                               _phase == StudioLinkPhase.connected
-                                  ? '${StudioLinkLabels.connected}${_activeSlotName.isEmpty ? '' : ' · $_activeSlotName'}'
-                                  : '${StudioLinkLabels.badge(_phase)}${_linkMessage == null ? '' : ' — $_linkMessage'}',
-                              style: TextStyle(
-                                color: _phase == StudioLinkPhase.connected ? Colors.white : Colors.white70,
-                                fontSize: 12,
-                                fontWeight: FontWeight.bold,
+                                  ? (_activeSlotName.isEmpty ? StudioLinkLabels.connected : _activeSlotName)
+                                  : (_linkMessage ?? StudioLinkLabels.badge(_phase)),
+                              style: CamType.ui(
+                                size: 13,
+                                weight: FontWeight.w700,
+                                color: _phase == StudioLinkPhase.connected ? EeccCamColors.textMain : EeccCamColors.textSecondary,
                               ),
                               overflow: TextOverflow.ellipsis,
                             ),
@@ -693,16 +705,16 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                         if (_isScreenLocked)
                           TextButton(
                             onPressed: () => setState(() => _isScreenLocked = false),
-                            child: const Text('Déverrouiller', style: TextStyle(color: Colors.amber)),
+                            child: Text('Déverrouiller', style: CamType.ui(size: 15, weight: FontWeight.w700, color: EeccCamColors.telemetryGauge)),
                           ),
                         Text(
-                          _measuredFps > 0 ? '$_measuredFps / $_targetFps FPS' : '$_targetFps FPS cible',
-                          style: const TextStyle(color: EeccCamColors.telemetryGauge, fontSize: 12, fontWeight: FontWeight.bold),
+                          _measuredFps > 0 ? '$_measuredFps/$_targetFps i/s' : '$_targetFps i/s',
+                          style: CamType.figures(color: EeccCamColors.telemetryGauge),
                         ),
                         const SizedBox(width: 12),
                         Text(
-                          _measuredBitrate > 0 ? '$_measuredBitrate kbps' : 'débit actif',
-                          style: const TextStyle(color: EeccCamColors.telemetryGauge, fontSize: 12, fontWeight: FontWeight.bold),
+                          _measuredBitrate > 0 ? '$_measuredBitrate kbit/s' : '— kbit/s',
+                          style: CamType.figures(color: EeccCamColors.telemetryGauge),
                         ),
                         const SizedBox(width: 8),
                         IconButton(
@@ -724,25 +736,26 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
   Widget _buildLive13SettingsDrawer() {
     return Material(
-      color: const Color(0xE6111827),
+      color: EeccCamColors.surface.withOpacity(0.94),
       borderRadius: BorderRadius.circular(16),
       child: Container(
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(16),
-          border: Border.all(color: const Color(0xFF38BDF8), width: 1),
+          border: Border.all(color: EeccCamColors.border, width: 1),
         ),
         child: Column(
           children: [
             Padding(
-              padding: const EdgeInsets.fromLTRB(14, 10, 6, 6),
+              padding: const EdgeInsets.fromLTRB(16, 8, 4, 4),
               child: Row(
                 children: [
-                  const Icon(Icons.tune_rounded, color: Color(0xFF38BDF8), size: 18),
-                  const SizedBox(width: 8),
-                  const Expanded(
-                    child: Text(
-                      'Paramètres Live (Sans coupure)',
-                      style: TextStyle(color: Colors.white, fontWeight: FontWeight.bold, fontSize: 13),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Text('Réglages de l\'image', style: CamType.ui(size: 15, weight: FontWeight.w700)),
+                        Text('Appliqués sans couper le direct', style: CamType.ui(size: 11, color: EeccCamColors.textSecondary)),
+                      ],
                     ),
                   ),
                   TextButton(
@@ -751,10 +764,11 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                       _applyLiveSettingChange(applyExposure: true);
                       _syncSupabaseNow();
                     },
-                    child: const Text('Reset', style: TextStyle(color: Color(0xFF7DD3FC), fontSize: 12)),
+                    child: const Text('Réinitialiser'),
                   ),
                   IconButton(
-                    icon: const Icon(Icons.close, color: Colors.white70, size: 20),
+                    tooltip: 'Fermer les réglages',
+                    icon: const Icon(Icons.close, color: Colors.white70, size: 22),
                     onPressed: () {
                       _syncSupabaseNow();
                       setState(() => _showSettingsPanel = false);
@@ -763,18 +777,18 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                 ],
               ),
             ),
-            const Divider(height: 1, color: Colors.white24),
+            const Divider(height: 1),
             Expanded(
               child: ListView(
-                padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+                padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
                 children: [
                   // 3. Couper le son
                   SwitchListTile(
                     dense: true,
                     contentPadding: EdgeInsets.zero,
-                    title: const Text('Couper le son', style: TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w600)),
+                    title: Text('Couper le son', style: CamType.ui(size: 15, weight: FontWeight.w700)),
                     value: _liveSettings.isMuted,
-                    activeColor: EeccCamColors.tallyProgram,
+                    activeColor: EeccCamColors.accent,
                     onChanged: (v) {
                       _liveSettings.isMuted = v;
                       _applyLiveSettingChange();
@@ -817,7 +831,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                     _applyLiveSettingChange();
                   }),
                   // 9. Point Noir
-                  _sliderRow('Point Noir', _liveSettings.blackPoint, 0.0, 0.4, (v) {
+                  _sliderRow('Point noir', _liveSettings.blackPoint, 0.0, 0.4, (v) {
                     _liveSettings.blackPoint = v;
                     _applyLiveSettingChange();
                   }),
@@ -863,15 +877,15 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
         Row(
           mainAxisAlignment: MainAxisAlignment.spaceBetween,
           children: [
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w500)),
-            Text(value.toStringAsFixed(2), style: const TextStyle(color: Color(0xFF7DD3FC), fontSize: 11, fontFamily: 'monospace')),
+            Text(label, style: CamType.ui(size: 13)),
+            Text(value.toStringAsFixed(2), style: CamType.figures(color: EeccCamColors.textSecondary)),
           ],
         ),
         SliderTheme(
           data: SliderTheme.of(context).copyWith(
-            trackHeight: 2.5,
-            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 7),
-            activeTrackColor: const Color(0xFF38BDF8),
+            trackHeight: 3,
+            thumbShape: const RoundSliderThumbShape(enabledThumbRadius: 9),
+            activeTrackColor: EeccCamColors.primaryLight,
             inactiveTrackColor: Colors.white24,
             thumbColor: Colors.white,
           ),
@@ -889,7 +903,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   void _showHighSpeedSettingsModal() {
     showModalBottomSheet(
       context: context,
-      backgroundColor: const Color(0xFF18181B),
+      backgroundColor: EeccCamColors.surface,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(16)),
       ),
@@ -907,47 +921,45 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                       Row(
                         mainAxisAlignment: MainAxisAlignment.spaceBetween,
                         children: [
-                          const Text(
-                            'Configuration Haute Fidélité & Cadence',
-                            style: TextStyle(color: Colors.white, fontSize: 16, fontWeight: FontWeight.bold),
-                          ),
+                          Text('Qualité de l\'image', style: CamType.ui(size: 18, weight: FontWeight.w700)),
                           IconButton(
+                            tooltip: 'Fermer',
                             icon: const Icon(Icons.close, color: Colors.white70),
                             onPressed: () => Navigator.pop(ctx),
                           ),
                         ],
                       ),
-                      const Divider(color: Colors.white24),
+                      const Divider(),
+                      const SizedBox(height: 12),
+                      Text('Définition', style: CamType.ui(size: 13, weight: FontWeight.w700, color: EeccCamColors.textSecondary)),
                       const SizedBox(height: 8),
-                      const Text('Résolution de capture :', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      const SizedBox(height: 6),
                       Wrap(
                         spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          _buildQualityChip('16K HD (Plein Capteur)', ResolutionPreset.max, setModalState),
-                          _buildQualityChip('4K UHD', ResolutionPreset.ultraHigh, setModalState),
-                          _buildQualityChip('1080p FHD Pro', ResolutionPreset.veryHigh, setModalState),
-                          _buildQualityChip('720p HD', ResolutionPreset.medium, setModalState),
+                          _buildQualityChip('Maximum du capteur', ResolutionPreset.max, setModalState),
+                          _buildQualityChip('4K', ResolutionPreset.ultraHigh, setModalState),
+                          _buildQualityChip('1080p', ResolutionPreset.veryHigh, setModalState),
+                          _buildQualityChip('720p', ResolutionPreset.medium, setModalState),
                         ],
                       ),
-                      const SizedBox(height: 16),
-                      const Text('Cadence d\'images par seconde (FPS) :', style: TextStyle(color: Colors.white70, fontSize: 12)),
-                      const SizedBox(height: 6),
+                      const SizedBox(height: 18),
+                      Text('Images par seconde', style: CamType.ui(size: 13, weight: FontWeight.w700, color: EeccCamColors.textSecondary)),
+                      const SizedBox(height: 8),
                       Wrap(
                         spacing: 8,
+                        runSpacing: 8,
                         children: [
-                          _buildFpsChip(300, '300 FPS (Ultra Vitesse)', setModalState),
-                          _buildFpsChip(240, '240 FPS (Slow-Mo)', setModalState),
-                          _buildFpsChip(120, '120 FPS', setModalState),
-                          _buildFpsChip(60, '60 FPS (Broadcast)', setModalState),
-                          _buildFpsChip(30, '30 FPS', setModalState),
+                          _buildFpsChip(30, '30, très fluide', setModalState),
+                          _buildFpsChip(25, '25, recommandé', setModalState),
+                          _buildFpsChip(15, '15, Wi-Fi faible', setModalState),
                         ],
                       ),
                       const SizedBox(height: 16),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Grille de cadrage (Règle des tiers)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                        subtitle: const Text('Aide visuelle pour centrer l\'orateur en culte', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                        title: Text('Grille de cadrage', style: CamType.ui(size: 15, weight: FontWeight.w700)),
+                        subtitle: Text('Lignes des tiers pour bien placer l\'orateur', style: CamType.caption()),
                         value: _showRuleOfThirds,
                         activeColor: EeccCamColors.accent,
                         onChanged: (val) {
@@ -957,10 +969,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                       ),
                       SwitchListTile(
                         contentPadding: EdgeInsets.zero,
-                        title: const Text('Inverser la caméra à 180° (Tête en bas)', style: TextStyle(color: Colors.white, fontSize: 13)),
-                        subtitle: const Text('Corrige l\'image si le smartphone est monté à l\'envers', style: TextStyle(color: Colors.white60, fontSize: 11)),
+                        title: Text('Retourner l\'image', style: CamType.ui(size: 15, weight: FontWeight.w700)),
+                        subtitle: Text('Si le téléphone est fixé tête en bas sur le support', style: CamType.caption()),
                         value: _isFlipped180,
-                        activeColor: Colors.amber,
+                        activeColor: EeccCamColors.accent,
                         onChanged: (val) {
                           setModalState(() => _isFlipped180 = val);
                           setState(() => _isFlipped180 = val);
@@ -980,10 +992,10 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   Widget _buildQualityChip(String label, ResolutionPreset preset, StateSetter setModalState) {
     final isSelected = _currentResolution == preset;
     return ChoiceChip(
-      label: Text(label, style: TextStyle(color: isSelected ? Colors.white : Colors.white70, fontSize: 11)),
+      label: Text(label, style: CamType.ui(size: 13, weight: FontWeight.w700, color: isSelected ? Colors.white : EeccCamColors.textSecondary)),
       selected: isSelected,
       selectedColor: EeccCamColors.accent,
-      backgroundColor: const Color(0xFF27272A),
+      backgroundColor: EeccCamColors.surfaceLight,
       onSelected: (selected) {
         if (selected) {
           setModalState(() => _currentResolution = preset);
@@ -999,10 +1011,11 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   Widget _buildFpsChip(int fps, String label, StateSetter setModalState) {
     final isSelected = _targetFps == fps;
     return ChoiceChip(
-      label: Text(label, style: TextStyle(color: isSelected ? Colors.white : Colors.white70, fontSize: 11)),
+      label: Text(label, style: CamType.ui(size: 13, weight: FontWeight.w700, color: isSelected ? Colors.white : EeccCamColors.textSecondary)),
       selected: isSelected,
-      selectedColor: EeccCamColors.tallyProgram,
-      backgroundColor: const Color(0xFF27272A),
+      // Le rouge est réservé à « à l'antenne » : la sélection reste bleue.
+      selectedColor: EeccCamColors.accent,
+      backgroundColor: EeccCamColors.surfaceLight,
       onSelected: (selected) {
         if (selected) {
           setModalState(() => _targetFps = fps);
@@ -1018,26 +1031,27 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     required bool isActive,
     required VoidCallback onTap,
   }) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 54,
-        height: 52,
-        decoration: BoxDecoration(
-          color: isActive ? EeccCamColors.accent : EeccCamColors.surface,
-          borderRadius: BorderRadius.circular(16),
-          border: Border.all(
-            color: isActive ? Colors.white : EeccCamColors.border,
-            width: 1.5,
+    return Semantics(
+      button: true,
+      label: label,
+      child: GestureDetector(
+        onTap: onTap,
+        child: Container(
+          width: 64,
+          height: 60,
+          decoration: BoxDecoration(
+            color: isActive ? EeccCamColors.accent : EeccCamColors.surface.withOpacity(0.88),
+            borderRadius: BorderRadius.circular(16),
+            border: Border.all(color: isActive ? EeccCamColors.accent : EeccCamColors.border),
           ),
-        ),
-        child: Column(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Icon(icon, color: Colors.white, size: 20),
-            const SizedBox(height: 2),
-            Text(label, style: const TextStyle(color: Colors.white, fontSize: 9, fontWeight: FontWeight.bold)),
-          ],
+          child: Column(
+            mainAxisAlignment: MainAxisAlignment.center,
+            children: [
+              Icon(icon, color: Colors.white, size: 22),
+              const SizedBox(height: 3),
+              Text(label, style: CamType.ui(size: 11, weight: FontWeight.w700)),
+            ],
+          ),
         ),
       ),
     );

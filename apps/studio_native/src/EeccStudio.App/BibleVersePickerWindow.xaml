@@ -1,0 +1,94 @@
+<Window x:Class="EeccStudio.BibleVersePickerWindow"
+        xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        Title="Verset biblique — EECC Studio"
+        Height="700" Width="980"
+        MinHeight="560" MinWidth="820"
+        Background="#14151C"
+        FontFamily="Bahnschrift, Segoe UI"
+        WindowStartupLocation="CenterOwner">
+    <Grid Margin="18">
+        <Grid.ColumnDefinitions>
+            <ColumnDefinition Width="360"/>
+            <ColumnDefinition Width="*"/>
+        </Grid.ColumnDefinitions>
+        <DockPanel Margin="0,0,16,0">
+            <TextBlock DockPanel.Dock="Top" Text="Verset biblique" FontSize="20" FontWeight="SemiBold" Foreground="White"/>
+            <TextBlock DockPanel.Dock="Top" Text="Louis Segond 1910. Tapez une référence (Jean 3:16-18, 1 Co 13:4, Ps 23) ou des mots du verset." Foreground="#8E9297" TextWrapping="Wrap" Margin="0,4,0,12"/>
+
+            <TextBlock DockPanel.Dock="Top" Text="Référence ou mots" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="Auto"/>
+                </Grid.ColumnDefinitions>
+                <TextBox x:Name="TxtQuery" Padding="8,6" Background="#0D1117" Foreground="White" BorderBrush="#30363D" KeyDown="TxtQuery_KeyDown"/>
+                <Button Grid.Column="1" Content="Chercher" Click="Search_Click" Padding="12,6" Margin="8,0,0,0" Background="#2089E6" Foreground="White" BorderThickness="0" Cursor="Hand"/>
+            </Grid>
+
+            <Grid DockPanel.Dock="Top" Margin="0,0,0,12">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="2*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                    <ColumnDefinition Width="*"/>
+                </Grid.ColumnDefinitions>
+                <Grid.RowDefinitions>
+                    <RowDefinition Height="Auto"/>
+                    <RowDefinition Height="Auto"/>
+                </Grid.RowDefinitions>
+                <TextBlock Text="Livre" Foreground="#8E9297"/>
+                <TextBlock Grid.Column="1" Text="Chapitre" Foreground="#8E9297" Margin="6,0,0,0"/>
+                <TextBlock Grid.Column="2" Text="Du verset" Foreground="#8E9297" Margin="6,0,0,0"/>
+                <TextBlock Grid.Column="3" Text="Au verset" Foreground="#8E9297" Margin="6,0,0,0"/>
+                <ComboBox x:Name="ComboBook" Grid.Row="1" Padding="6,4" SelectionChanged="ComboBook_SelectionChanged"/>
+                <ComboBox x:Name="ComboChapter" Grid.Row="1" Grid.Column="1" Margin="6,0,0,0" Padding="6,4" SelectionChanged="ComboChapter_SelectionChanged"/>
+                <ComboBox x:Name="ComboFrom" Grid.Row="1" Grid.Column="2" Margin="6,0,0,0" Padding="6,4" SelectionChanged="ComboVerse_SelectionChanged"/>
+                <ComboBox x:Name="ComboTo" Grid.Row="1" Grid.Column="3" Margin="6,0,0,0" Padding="6,4" SelectionChanged="ComboVerse_SelectionChanged"/>
+            </Grid>
+
+            <TextBlock x:Name="LblResults" DockPanel.Dock="Top" Text="Résultats" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+            <ListBox x:Name="ListResults" Background="#0D1117" Foreground="White" BorderBrush="#30363D"
+                     ScrollViewer.HorizontalScrollBarVisibility="Disabled" SelectionChanged="ListResults_SelectionChanged">
+                <ListBox.ItemTemplate>
+                    <DataTemplate>
+                        <StackPanel Margin="0,3">
+                            <TextBlock Text="{Binding Reference}" Foreground="#38BDF8" FontWeight="SemiBold"/>
+                            <TextBlock Text="{Binding Text}" Foreground="#C9D1D9" TextWrapping="Wrap" MaxHeight="36" TextTrimming="WordEllipsis"/>
+                        </StackPanel>
+                    </DataTemplate>
+                </ListBox.ItemTemplate>
+            </ListBox>
+        </DockPanel>
+
+        <Grid Grid.Column="1">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="*"/>
+                <RowDefinition Height="Auto"/>
+                <RowDefinition Height="Auto"/>
+            </Grid.RowDefinitions>
+            <StackPanel>
+                <TextBlock Text="Texte affiché (modifiable)" Foreground="#C9D1D9" Margin="0,0,0,4"/>
+                <TextBox x:Name="TxtVerse" Padding="8,6" Background="#0D1117" Foreground="White" BorderBrush="#30363D" AcceptsReturn="True"
+                         TextWrapping="Wrap" Height="110" VerticalScrollBarVisibility="Auto" TextChanged="Preview_Changed"/>
+                <TextBlock Text="Référence" Foreground="#C9D1D9" Margin="0,10,0,4"/>
+                <TextBox x:Name="TxtReference" Padding="8,6" Background="#0D1117" Foreground="White" BorderBrush="#30363D" TextChanged="Preview_Changed"/>
+                <StackPanel Orientation="Horizontal" Margin="0,10,0,0">
+                    <Button x:Name="BtnStyle" Content="Style : …" Click="Style_Click" Padding="12,6" Background="#1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand"/>
+                    <Button x:Name="BtnMotion" Content="Entrée : …" Click="Motion_Click" Padding="12,6" Margin="8,0,0,0" Background="#1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand"/>
+                    <CheckBox x:Name="ChkNumbers" Content="Numéros de versets" Foreground="#C9D1D9" VerticalAlignment="Center" Margin="12,0,0,0" Checked="Numbers_Changed" Unchecked="Numbers_Changed"/>
+                </StackPanel>
+            </StackPanel>
+            <Border Grid.Row="1" Background="#0A0C0E" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Margin="0,14,0,0" ClipToBounds="True">
+                <Canvas x:Name="PreviewCanvas" Background="#10141A"/>
+            </Border>
+            <TextBlock x:Name="LblStatus" Grid.Row="2" Foreground="#8E9297" Margin="0,8,0,0" TextWrapping="Wrap"/>
+            <StackPanel Grid.Row="3" Orientation="Horizontal" HorizontalAlignment="Right" Margin="0,12,0,0">
+                <Button Content="Fermer" IsCancel="True" Padding="14,7" Margin="0,0,8,0" Background="#1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand"/>
+                <Button x:Name="BtnShow" Content="Afficher le verset" Click="Show_Click" Padding="18,7" Background="#2089E6" Foreground="White" FontWeight="SemiBold" BorderThickness="0" Cursor="Hand"
+                        ToolTip="Ajoute le verset à la scène et l'envoie vers le Preview (puis Transition pour le Direct)"/>
+            </StackPanel>
+        </Grid>
+    </Grid>
+</Window>

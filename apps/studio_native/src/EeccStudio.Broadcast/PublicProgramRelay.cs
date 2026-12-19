@@ -1,23 +1,40 @@
 using System.Diagnostics;
+using System.Globalization;
 using System.Net.Http.Headers;
+using System.Text;
 
 namespace EeccStudio.Broadcast;
 
 /// <summary>
 /// Encode le direct local en HLS et le dépose dans Supabase Storage,
 /// pour que les téléphones hors du Wi-Fi de l'église puissent le lire.
+///
+/// Points qui garantissent un direct fluide dans EECC TV :
+///   - horodatage à l'horloge réelle + cadence fixe (30 i/s) : l'image ne se fige plus
+///     et ne prend plus de retard quand la régie produit moins (ou plus) d'images ;
+///   - 1080p à débit maîtrisé : qualité nette sans saturer la connexion de l'église ;
+///   - une image clé toutes les 2 s : chaque segment démarre proprement ;
+///   - segments envoyés AVANT la playlist, et playlist non mise en cache :
+///     le téléphone ne demande jamais un segment absent (c'était la cause des coupures).
 /// </summary>
 public sealed class PublicProgramRelay
 {
     public const string PlaybackUrl =
         "https://rwojdiomftillhsamjal.supabase.co/storage/v1/object/public/live/program/index.m3u8";
 
+    private const string RemoteFolder = "program";
+    private const string PlaylistName = "index.m3u8";
+
     private static readonly PublicProgramRelay SharedRelay = new();
+    private static readonly HttpClient Http = new() { Timeout = TimeSpan.FromSeconds(25) };
+
     private readonly object _gate = new();
     private Process? _ffmpeg;
     private CancellationTokenSource? _uploads;
     private CancellationTokenSource? _audioPump;
     private string? _directory;
+    private string _session = "";
+    private readonly HashSet<string> _remoteSegments = new(StringComparer.OrdinalIgnoreCase);
 
     public static PublicProgramRelay Shared => SharedRelay;
 
@@ -25,6 +42,15 @@ public sealed class PublicProgramRelay
 
     /// <summary>PCM 16 bits stéréo 44,1 kHz produit par le mélangeur de la régie.</summary>
     public Func<int, byte[]>? RenderAudio { get; set; }
+
+    /// <summary>Hauteur de l'image publiée (1080 par défaut, 720 pour une connexion faible).</summary>
+    public int OutputHeight { get; set; } = 1080;
+
+    /// <summary>Débit vidéo publié en kbit/s (4500 ≈ très bonne qualité 1080p).</summary>
+    public int VideoBitrateKbps { get; set; } = 4500;
+
+    public const int OutputFps = 30;
+    public const int SegmentSeconds = 2;
 
     public async Task<bool> StartAsync(string localPlaybackUrl, CancellationToken cancellationToken = default)
     {
@@ -46,10 +72,12 @@ public sealed class PublicProgramRelay
             {
                 try { File.Delete(old); } catch { /* un segment encore lu */ }
             }
+            // Noms de segments propres à ce direct : jamais de vieux segment resservi par le cache.
+            _session = DateTime.UtcNow.ToString("MMddHHmmss", CultureInfo.InvariantCulture);
         }
 
         var encoder = HardwareEncoderDetector.Detect(ffmpeg).H264EncoderName;
-        if (!await LaunchAsync(ffmpeg, port, encoder, cancellationToken))
+        if (!await LaunchAsync(ffmpeg, port, encoder, cancellationToken) && encoder != "libx264")
             await LaunchAsync(ffmpeg, port, "libx264", cancellationToken);
 
         if (_ffmpeg is not { HasExited: false })
@@ -63,7 +91,7 @@ public sealed class PublicProgramRelay
         _ = UploadLoop(_uploads.Token);
         var ready = await WaitForPlaylist(cancellationToken);
         Detail = ready
-            ? "Flux public envoyé dans Supabase."
+            ? $"Flux public envoyé dans Supabase ({OutputHeight}p, {VideoBitrateKbps} kbit/s)."
             : "Le flux public n'est pas encore prêt. Le direct reste sur le réseau local.";
         return ready;
     }
@@ -71,6 +99,20 @@ public sealed class PublicProgramRelay
     public void Stop()
     {
         _uploads?.Cancel();
+        StopEncoder();
+        // Nettoie les segments restés dans Supabase (la playlist reste, sans nouveaux segments).
+        string[] leftovers;
+        lock (_remoteSegments)
+        {
+            leftovers = _remoteSegments.ToArray();
+            _remoteSegments.Clear();
+        }
+        if (leftovers.Length > 0)
+            _ = DeleteRemote(leftovers, CancellationToken.None);
+    }
+
+    private void StopEncoder()
+    {
         _audioPump?.Cancel();
         lock (_gate)
         {
@@ -88,27 +130,56 @@ public sealed class PublicProgramRelay
         }
     }
 
+    /// <summary>Arguments ffmpeg (exposés pour les tests).</summary>
+    public static string BuildArguments(int port, string encoder, string directory, string session, int height, int bitrateKbps)
+    {
+        height = height >= 1000 ? 1080 : 720;
+        var width = height == 1080 ? 1920 : 1280;
+        var bitrate = Math.Clamp(bitrateKbps, 800, 12000);
+        var rate = $"-b:v {bitrate}k -maxrate {bitrate}k -bufsize {bitrate * 2}k";
+        var pixel = encoder.Contains("qsv", StringComparison.OrdinalIgnoreCase) ? "nv12" : "yuv420p";
+        var video = encoder switch
+        {
+            "libx264" => $"-c:v libx264 -preset veryfast -tune zerolatency -profile:v high {rate} -sc_threshold 0",
+            "h264_nvenc" => $"-c:v h264_nvenc -preset p4 -tune ll -rc cbr {rate}",
+            "h264_qsv" => $"-c:v h264_qsv -preset faster {rate}",
+            "h264_amf" => $"-c:v h264_amf -usage lowlatency -rc cbr {rate}",
+            _ => $"-c:v {encoder} {rate}",
+        };
+        var gop = OutputFps * SegmentSeconds;
+        var filter =
+            $"fps={OutputFps}," +
+            $"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos," +
+            $"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black," +
+            $"format={pixel}";
+        var segment = Path.Combine(directory, $"seg_{session}_%05d.ts");
+        var playlist = Path.Combine(directory, PlaylistName);
+
+        return
+            "-hide_banner -loglevel error " +
+            // Vidéo : flux MJPEG de la régie, horodaté à la réception (cadence réelle).
+            $"-use_wallclock_as_timestamps 1 -thread_queue_size 512 -i http://127.0.0.1:{port}/live/stream " +
+            // Audio : PCM du mélangeur, poussé en temps réel.
+            "-thread_queue_size 512 -f s16le -ar 44100 -ac 2 -i pipe:0 " +
+            "-map 0:v:0 -map 1:a:0 " +
+            $"-vf \"{filter}\" -r {OutputFps} " +
+            $"{video} -g {gop} -keyint_min {gop} -force_key_frames \"expr:gte(t,n_forced*{SegmentSeconds})\" " +
+            "-c:a aac -b:a 128k -ar 44100 -ac 2 -af aresample=async=1000 " +
+            $"-f hls -hls_time {SegmentSeconds} -hls_list_size 8 -hls_delete_threshold 8 " +
+            "-hls_flags delete_segments+independent_segments+omit_endlist " +
+            $"-hls_segment_filename \"{segment}\" \"{playlist}\"";
+    }
+
     private async Task<bool> LaunchAsync(string ffmpeg, int port, string encoder, CancellationToken cancellationToken)
     {
-        Stop();
+        StopEncoder();
         var directory = _directory ?? Path.Combine(Path.GetTempPath(), "eecc-live");
-        var video = encoder == "libx264"
-            ? "-c:v libx264 -preset veryfast -tune zerolatency -pix_fmt yuv420p"
-            : $"-c:v {encoder} -pix_fmt yuv420p";
-        var args =
-            "-hide_banner -loglevel error -fflags nobuffer " +
-            $"-i http://127.0.0.1:{port}/live/stream " +
-            "-f s16le -ar 44100 -ac 2 -probesize 32 -analyzeduration 0 -i pipe:0 " +
-            "-map 0:v:0 -map 1:a:0 " +
-            video + " -g 48 -c:a aac -b:a 128k -ar 44100 -ac 2 " +
-            "-f hls -hls_time 2 -hls_list_size 6 -hls_flags delete_segments+append_list+omit_endlist " +
-            $"-hls_segment_filename \"{Path.Combine(directory, "seg_%03d.ts")}\" \"{Path.Combine(directory, "index.m3u8")}\"";
         var process = new Process
         {
             StartInfo = new ProcessStartInfo
             {
                 FileName = ffmpeg,
-                Arguments = args,
+                Arguments = BuildArguments(port, encoder, directory, _session, OutputHeight, VideoBitrateKbps),
                 UseShellExecute = false,
                 CreateNoWindow = true,
                 RedirectStandardInput = true,
@@ -132,14 +203,17 @@ public sealed class PublicProgramRelay
             _ffmpeg = process;
             _audioPump = pump;
         }
-        await Task.Delay(1500, cancellationToken);
+        await Task.Delay(2000, cancellationToken);
         return !process.HasExited;
     }
 
+    /// <summary>Envoie l'audio au rythme réel (horloge), sans dérive : 100 ms de son toutes les 100 ms.</summary>
     private void PumpAudio(Stream stdin, CancellationToken cancellationToken)
     {
-        const int frames = 4410;
+        const int frames = 4410; // 100 ms à 44,1 kHz
         var silence = new byte[frames * 4];
+        var clock = Stopwatch.StartNew();
+        long sent = 0;
         try
         {
             while (!cancellationToken.IsCancellationRequested)
@@ -153,7 +227,11 @@ public sealed class PublicProgramRelay
                 }
                 stdin.Write(pcm);
                 stdin.Flush();
-                Thread.Sleep(100);
+                sent++;
+                // Thread.Sleep(100) seul dérivait (temps de calcul en plus) : on vise l'horloge.
+                var wait = sent * 100 - clock.ElapsedMilliseconds;
+                if (wait > 0)
+                    Thread.Sleep((int)Math.Min(wait, 200));
             }
         }
         catch
@@ -164,34 +242,81 @@ public sealed class PublicProgramRelay
 
     private async Task<bool> WaitForPlaylist(CancellationToken cancellationToken)
     {
-        var playlist = Path.Combine(_directory ?? "", "index.m3u8");
-        for (var attempt = 0; attempt < 8; attempt++)
+        var playlist = Path.Combine(_directory ?? "", PlaylistName);
+        for (var attempt = 0; attempt < 20; attempt++)
         {
-            if (File.Exists(playlist) && await UploadFile(playlist, "index.m3u8", cancellationToken))
+            // La boucle d'envoi publie la playlist dès que ses segments sont en ligne.
+            if (_playlistPublished)
                 return true;
-            await Task.Delay(700, cancellationToken);
+            await Task.Delay(500, cancellationToken);
         }
-        return false;
+        return File.Exists(playlist) && _playlistPublished;
     }
+
+    private volatile bool _playlistPublished;
 
     private async Task UploadLoop(CancellationToken cancellationToken)
     {
-        var seen = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
+        _playlistPublished = false;
+        var uploaded = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var lastPlaylist = "";
         while (!cancellationToken.IsCancellationRequested)
         {
             try
             {
                 var directory = _directory;
-                if (directory != null)
+                var playlistPath = directory == null ? null : Path.Combine(directory, PlaylistName);
+                if (playlistPath != null && File.Exists(playlistPath))
                 {
-                    foreach (var file in Directory.GetFiles(directory))
+                    var text = await ReadSharedAsync(playlistPath, cancellationToken);
+                    var referenced = ParseSegments(text);
+
+                    // 1) Les segments d'abord, dans l'ordre.
+                    var allOnline = true;
+                    foreach (var name in referenced)
                     {
-                        var stamp = File.GetLastWriteTimeUtc(file);
-                        var name = Path.GetFileName(file);
-                        if (seen.TryGetValue(name, out var previous) && previous == stamp)
+                        if (uploaded.Contains(name))
                             continue;
-                        if (await UploadFile(file, name, cancellationToken))
-                            seen[name] = stamp;
+                        var local = Path.Combine(directory!, name);
+                        if (!File.Exists(local))
+                            continue; // déjà supprimé par ffmpeg : il sort de la playlist
+                        var bytes = await ReadSharedBytesAsync(local, cancellationToken);
+                        if (await UploadAsync(name, bytes, "video/mp2t", "max-age=3600", cancellationToken))
+                        {
+                            uploaded.Add(name);
+                            lock (_remoteSegments) _remoteSegments.Add(name);
+                        }
+                        else
+                        {
+                            allOnline = false;
+                            break;
+                        }
+                    }
+
+                    // 2) La playlist ensuite, seulement si tout ce qu'elle cite est en ligne.
+                    if (allOnline && referenced.Count > 0 && text != lastPlaylist)
+                    {
+                        var body = Encoding.UTF8.GetBytes(text);
+                        if (await UploadAsync(PlaylistName, body, "application/vnd.apple.mpegurl", "no-cache, max-age=0", cancellationToken))
+                        {
+                            lastPlaylist = text;
+                            _playlistPublished = true;
+                        }
+                    }
+
+                    // 3) Ménage : segments sortis de la playlist depuis un moment.
+                    var stale = uploaded.Where(n => !referenced.Contains(n)).ToList();
+                    if (stale.Count > 12)
+                    {
+                        var toDelete = stale.Take(stale.Count - 4).ToArray();
+                        if (await DeleteRemote(toDelete, cancellationToken))
+                        {
+                            foreach (var name in toDelete)
+                            {
+                                uploaded.Remove(name);
+                                lock (_remoteSegments) _remoteSegments.Remove(name);
+                            }
+                        }
                     }
                 }
             }
@@ -204,24 +329,69 @@ public sealed class PublicProgramRelay
                 // Le prochain passage reprend l'envoi.
             }
 
-            try { await Task.Delay(800, cancellationToken); }
+            try { await Task.Delay(250, cancellationToken); }
             catch (OperationCanceledException) { return; }
         }
     }
 
-    private static async Task<bool> UploadFile(string path, string name, CancellationToken cancellationToken)
+    /// <summary>Noms des segments cités par une playlist HLS, dans l'ordre.</summary>
+    public static List<string> ParseSegments(string playlist)
+    {
+        var list = new List<string>();
+        foreach (var raw in playlist.Split('\n'))
+        {
+            var line = raw.Trim();
+            if (line.Length == 0 || line.StartsWith('#'))
+                continue;
+            list.Add(Path.GetFileName(line));
+        }
+        return list;
+    }
+
+    private static async Task<string> ReadSharedAsync(string path, CancellationToken cancellationToken) =>
+        Encoding.UTF8.GetString(await ReadSharedBytesAsync(path, cancellationToken));
+
+    /// <summary>Lecture tolérante : ffmpeg peut être en train de réécrire le fichier.</summary>
+    private static async Task<byte[]> ReadSharedBytesAsync(string path, CancellationToken cancellationToken)
+    {
+        await using var stream = new FileStream(path, FileMode.Open, FileAccess.Read, FileShare.ReadWrite | FileShare.Delete);
+        using var memory = new MemoryStream();
+        await stream.CopyToAsync(memory, cancellationToken);
+        return memory.ToArray();
+    }
+
+    private static async Task<bool> UploadAsync(string name, byte[] bytes, string contentType, string cacheControl, CancellationToken cancellationToken)
     {
         var (url, key) = EeccCloud.Resolve();
-        var bytes = await File.ReadAllBytesAsync(path, cancellationToken);
-        using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(20) };
-        using var request = new HttpRequestMessage(HttpMethod.Post, $"{url}/storage/v1/object/live/program/{name}");
+        using var request = new HttpRequestMessage(HttpMethod.Post, $"{url}/storage/v1/object/live/{RemoteFolder}/{name}");
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         request.Headers.Add("apikey", key);
         request.Headers.Add("x-upsert", "true");
+        // Durée de cache côté CDN Supabase : la playlist doit toujours être fraîche.
+        request.Headers.TryAddWithoutValidation("cache-control", cacheControl);
         request.Content = new ByteArrayContent(bytes);
-        request.Content.Headers.ContentType = new MediaTypeHeaderValue(name.EndsWith(".m3u8", StringComparison.OrdinalIgnoreCase) ? "application/vnd.apple.mpegurl" : "video/mp2t");
-        using var response = await http.SendAsync(request, cancellationToken);
+        request.Content.Headers.ContentType = new MediaTypeHeaderValue(contentType);
+        using var response = await Http.SendAsync(request, cancellationToken);
         return response.IsSuccessStatusCode;
+    }
+
+    private static async Task<bool> DeleteRemote(IEnumerable<string> names, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var (url, key) = EeccCloud.Resolve();
+            var prefixes = string.Join(",", names.Select(n => $"\"{RemoteFolder}/{n}\""));
+            using var request = new HttpRequestMessage(HttpMethod.Delete, $"{url}/storage/v1/object/live");
+            request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
+            request.Headers.Add("apikey", key);
+            request.Content = new StringContent($"{{\"prefixes\":[{prefixes}]}}", Encoding.UTF8, "application/json");
+            using var response = await Http.SendAsync(request, cancellationToken);
+            return response.IsSuccessStatusCode;
+        }
+        catch
+        {
+            return false;
+        }
     }
 
     private static int ReadPort(string url)

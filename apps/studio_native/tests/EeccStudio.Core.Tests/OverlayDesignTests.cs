@@ -255,7 +255,7 @@ namespace EeccStudio.Core.Tests
             try
             {
                 var target = new DateTime(2026, 12, 20, 9, 30, 0);
-                var scene = new StudioScene { Name = "Culte" };
+                var scene = new StudioScene("Culte");
                 scene.Sources.Add(new StudioSource
                 {
                     Name = "Décompte",

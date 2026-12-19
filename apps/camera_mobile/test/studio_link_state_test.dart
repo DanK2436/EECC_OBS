@@ -40,8 +40,8 @@ void main() {
 
   testWidgets('home opens disconnected without a studio session', (tester) async {
     await tester.pumpWidget(const MaterialApp(home: CamHomeScreen()));
-    expect(find.text('Déconnecté'), findsOneWidget);
-    expect(find.text('Aucune session avec EECC Studio.'), findsOneWidget);
+    expect(find.text('Pas encore relié à la régie'), findsOneWidget);
+    expect(find.text('Scanner le QR de la régie'), findsOneWidget);
     expect(find.text('Connecté'), findsNothing);
     expect(find.byIcon(Icons.check_circle), findsNothing);
     expect(find.byIcon(Icons.check_circle_rounded), findsNothing);

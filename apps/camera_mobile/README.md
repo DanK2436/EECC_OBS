@@ -16,7 +16,9 @@ Téléphone Android relié à EECC Studio natif sur le réseau local.
 
 **Coller le code copié dans Studio** utilise le même JSON que le QR. Aucune adresse, aucun jeton et aucun mode démo ne sont proposés.
 
-Le niveau audio annoncé à la régie, le tally et la torche restent sur ce WebSocket. Il n'y a pas de flux audio séparé : le micro du téléphone n'est pas mixé dans le programme du Studio.
+**Son** : le micro (AudioRecord, PCM 16 bits, 48 kHz, mono, blocs de 20 ms) part sur le même WebSocket, dans un paquet du même format que la vidéo (nature 4, horodatage pris sur la même horloge que les images ; contenu : fréquence sur 4 octets, nombre de voies sur 1 octet, puis les échantillons). Le téléphone annonce `audio_codecs: ["pcm_s16le"]` et n'envoie le son que si la régie répond `audio_transport: "pcm_s16le"` (une régie ancienne le prendrait pour une image). Le bouton **Micro / Coupé** ferme vraiment le micro. Un petit vumètre sous ce bouton montre le son envoyé ; le niveau part aussi dans la télémétrie. L'autorisation micro est demandée au premier usage si elle manque.
+
+Le tally et la torche restent sur ce WebSocket.
 
 Il n'y a pas de WebRTC : la vidéo reçue par Studio est uniquement le flux H.264 ou JPEG ci-dessus.
 
@@ -28,4 +30,4 @@ Le dossier `ios/` n'existe pas dans ce dépôt. Aucune application iOS n'est liv
 
 ## Tests
 
-`flutter test` vérifie le refus des jetons invalides, expirés ou de démonstration, la politique de reconnexion, le format des paquets vidéo (`video_packet_test.dart`, même vecteur d'octets que les tests de la régie), la cadence d'envoi et la négociation H.264/JPEG avec une régie simulée (`h264_transport_test.dart`). Il ne filme pas un capteur, n'exécute pas l'encodeur MediaCodec et ne mesure pas 15 téléphones : cela demande un essai sur un vrai téléphone.
+`flutter test` vérifie le refus des jetons invalides, expirés ou de démonstration, la politique de reconnexion, le format des paquets vidéo et son (`video_packet_test.dart`, mêmes vecteurs d'octets que les tests de la régie), la cadence d'envoi et la négociation H.264/JPEG et du son avec une régie simulée (`h264_transport_test.dart`). Il ne filme pas un capteur, n'enregistre pas le micro, n'exécute pas l'encodeur MediaCodec et ne mesure pas 15 téléphones : cela demande un essai sur un vrai téléphone.

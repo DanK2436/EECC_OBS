@@ -61,21 +61,34 @@ namespace EeccStudio.Core.Audio
             AddChannel("media_playback", "Vidéos & Diaporamas");
         }
 
+        /// <summary>Une piste a été ajoutée (par exemple le son d'un téléphone qui vient de se relier).</summary>
+        public event Action<AudioChannel>? ChannelAdded;
+
         public void AddChannel(string id, string name)
         {
+            AudioChannel channel;
             lock (_lock)
             {
                 if (_channels.Any(c => c.Id == id)) return;
-                _channels.Add(new AudioChannel
+                channel = new AudioChannel
                 {
                     Id = id,
                     Name = name,
                     VolumeLinear = id == "master" ? 0.65f : 0.85f,
                     CurrentLevelDb = -60.0f,
                     PeakLevelDb = -60.0f
-                });
+                };
+                _channels.Add(channel);
                 _mix.SetGain(id, id == "master" ? 0.65f : 0.85f);
             }
+
+            ChannelAdded?.Invoke(channel);
+        }
+
+        /// <summary>Retard maximal d'une piste en direct (au-delà, le son le plus ancien est jeté).</summary>
+        public void SetMaxLatency(string channelId, int milliseconds)
+        {
+            _mix.SetMaxPending(channelId, (int)((long)Math.Clamp(milliseconds, 10, 2000) * ProgramAudioMix.SampleRate / 1000));
         }
 
         public DspChain GetOrCreateDsp(string channelId)

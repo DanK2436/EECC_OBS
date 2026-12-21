@@ -88,10 +88,13 @@ public sealed class H264StreamGate
                 return H264GateDecision.Write(WithDelimiter(data));
             }
 
-            default:
+            case CameraVideoKind.H264DeltaFrame:
                 if (_waitingForKeyFrame || !_decoderHasParameters)
                     return H264GateDecision.Drop(needsKeyFrame: true);
                 return H264GateDecision.Write(WithDelimiter(payload));
+
+            default:
+                return H264GateDecision.Drop(false); // le son ne passe jamais par le décodeur vidéo
         }
     }
 

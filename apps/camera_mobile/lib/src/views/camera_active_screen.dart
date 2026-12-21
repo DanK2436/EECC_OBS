@@ -5,6 +5,7 @@ import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:camera/camera.dart';
+import '../audio/phone_microphone_channel.dart';
 import '../constants/colors.dart';
 import '../constants/typography.dart';
 import '../models/live_camera_settings.dart';
@@ -83,6 +84,12 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   int _h264Width = 0;
   int _h264Height = 0;
   int _h264Fps = 0;
+
+  // Son du micro, envoyé à la régie (piste « Audio Caméra Mobile »).
+  final PhoneMicrophoneChannel _microphone = PhoneMicrophoneChannel();
+  final ValueNotifier<double> _micLevel = ValueNotifier<double>(0);
+  bool _micRunning = false;
+  bool _micStarting = false;
   bool _isFlipped180 = false;
   bool _showRuleOfThirds = false;
 
@@ -107,6 +114,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     _keepAwake(false);
     _stopContinuousStreaming();
     _h264.dispose();
+    _microphone.dispose();
+    _micLevel.dispose();
     _cameraController?.dispose();
     _connectionService.dispose();
     SystemChrome.setPreferredOrientations([
@@ -277,6 +286,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
     _connectionService.setResolution(_getResolutionLabel(_currentResolution));
     _h264.listen(onChunk: _onEncodedChunk, onError: _onH264Error);
+    _microphone.listen(onChunk: _onMicrophoneChunk, onError: _onMicrophoneError);
     _connectWithVideoCapabilities();
   }
 
@@ -286,6 +296,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     if (!mounted) return;
     _h264Supported = supported;
     _connectionService.videoCodecs = supported ? const ['h264', 'jpeg'] : const ['jpeg'];
+    _connectionService.audioCodecs = Platform.isAndroid ? const [AudioPayload.codec] : const [];
     _connectionService.connect();
   }
 
@@ -350,7 +361,63 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       _h264Fps = _targetFps;
       if (mounted) setState(() {});
     }
-    return _h264.encode(image, _videoClock.elapsedMicroseconds);
+    return _h264.encode(image);
+  }
+
+  /// Micro ouvert seulement quand il sert : relié, régie qui accepte le son, bouton « Micro » actif.
+  bool get _microphoneWanted =>
+      _isConnected && _isStreamingFrames && _connectionService.audioAccepted && !_liveSettings.isMuted;
+
+  Future<void> _updateMicrophone() async {
+    final wanted = _microphoneWanted;
+    if (wanted == (_micRunning || _micStarting)) return;
+    if (!wanted) {
+      _stopMicrophone();
+      return;
+    }
+    _micStarting = true;
+    final opened = await _microphone.start();
+    _micStarting = false;
+    if (!mounted || !_microphoneWanted) {
+      // Micro coupé ou liaison perdue pendant l'ouverture.
+      if (opened) await _microphone.stop();
+      return;
+    }
+    if (!opened) {
+      ScaffoldMessenger.maybeOf(context)?.showSnackBar(const SnackBar(
+        content: Text('Micro indisponible : autorisation refusée ou micro déjà utilisé. La vidéo continue sans le son.'),
+      ));
+    }
+    setState(() => _micRunning = opened);
+  }
+
+  void _stopMicrophone() {
+    final wasActive = _micRunning || _micStarting;
+    _micRunning = false;
+    _micLevel.value = 0;
+    _connectionService.updateAudioLevel(0);
+    if (wasActive) _microphone.stop();
+  }
+
+  void _onMicrophoneChunk(MicrophoneChunk chunk) {
+    if (!_micRunning || _liveSettings.isMuted) return;
+    _micLevel.value = chunk.level;
+    _connectionService.updateAudioLevel(chunk.level);
+    _connectionService.sendAudio(AudioPayload.packet(
+      chunk.timestampUs,
+      PhoneMicrophoneChannel.sampleRate,
+      PhoneMicrophoneChannel.channels,
+      chunk.pcm,
+    ));
+  }
+
+  void _onMicrophoneError(String message) {
+    _micRunning = false;
+    if (!mounted) return;
+    _micLevel.value = 0;
+    _connectionService.updateAudioLevel(0);
+    setState(() {});
+    ScaffoldMessenger.maybeOf(context)?.showSnackBar(SnackBar(content: Text(message)));
   }
 
   Future<void> _keepAwake(bool on) async {
@@ -361,6 +428,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
 
   Future<void> _startContinuousStreaming() async {
     _isStreamingFrames = true;
+    _updateMicrophone();
     final controller = _cameraController;
     if (controller == null || !controller.value.isInitialized) return;
     if (controller.value.isStreamingImages) return;
@@ -378,6 +446,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       controller.stopImageStream();
     }
     _stopH264();
+    _stopMicrophone();
     _pacer.reset();
   }
 
@@ -516,6 +585,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     if (_liveSettings.isMuted) {
       _connectionService.updateAudioLevel(0);
     }
+    // Bouton « Micro / Coupé » : le micro est fermé quand le son est coupé.
+    _updateMicrophone();
     _connectionService.sendCameraSettings(_liveSettings.toJson());
     setState(() {});
   }
@@ -701,6 +772,32 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                         _syncSupabaseNow();
                       },
                     ),
+                    // Vumètre du son réellement envoyé à la régie.
+                    if (_micRunning)
+                      Padding(
+                        padding: const EdgeInsets.only(top: 4),
+                        child: ValueListenableBuilder<double>(
+                          valueListenable: _micLevel,
+                          builder: (context, level, _) => Container(
+                            width: 64,
+                            height: 5,
+                            alignment: Alignment.centerLeft,
+                            decoration: BoxDecoration(
+                              color: Colors.white24,
+                              borderRadius: BorderRadius.circular(3),
+                            ),
+                            child: FractionallySizedBox(
+                              widthFactor: level.clamp(0.0, 1.0),
+                              child: Container(
+                                decoration: BoxDecoration(
+                                  color: level > 0.9 ? EeccCamColors.tallyProgram : EeccCamColors.tallyPreview,
+                                  borderRadius: BorderRadius.circular(3),
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     const SizedBox(height: 10),
                     _buildActionButton(
                       icon: _isTorchOn ? Icons.flash_on : Icons.flash_off,

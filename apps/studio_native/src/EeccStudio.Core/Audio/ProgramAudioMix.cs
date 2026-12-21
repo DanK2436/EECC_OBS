@@ -49,6 +49,17 @@ public sealed class ProgramAudioMix
             TrackFor(id).SendToMaster = send;
     }
 
+    /// <summary>
+    /// Retard maximal d'une piste en attente de mixage. Au-delà, les plus anciens échantillons sont
+    /// jetés : une source en direct (téléphone) ne prend pas des secondes de retard sur l'image
+    /// quand personne ne lit le bus. Par défaut : 2 secondes.
+    /// </summary>
+    public void SetMaxPending(string id, int frames)
+    {
+        lock (_gate)
+            TrackFor(id).MaxPendingSamples = Math.Clamp(frames, SampleRate / 100, SampleRate * 2) * Channels;
+    }
+
     public IReadOnlyDictionary<string, double> CopyLevels()
     {
         lock (_gate)
@@ -71,9 +82,13 @@ public sealed class ProgramAudioMix
             var queue = track.Pending;
             for (var i = 0; i < interleavedStereo.Length; i++)
                 queue.Enqueue(interleavedStereo[i]);
-            var cap = SampleRate * Channels * 2;
-            while (queue.Count > cap)
+            var cap = track.MaxPendingSamples;
+            // Par paires gauche/droite, pour ne jamais inverser les voies.
+            while (queue.Count > cap && queue.Count >= 2)
+            {
                 queue.Dequeue();
+                queue.Dequeue();
+            }
         }
     }
 
@@ -222,6 +237,7 @@ public sealed class ProgramAudioMix
         public float Balance;
         public bool Mute;
         public bool SendToMaster = true;
+        public int MaxPendingSamples = SampleRate * Channels * 2;
         public double LevelDb = -60;
         public double LevelSum;
         public int LevelCount;

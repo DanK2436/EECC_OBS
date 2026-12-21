@@ -48,6 +48,15 @@ public sealed class CameraClient
     internal ICameraVideoDecoder? Decoder { get; set; }
     internal bool DecoderFailed { get; set; }
     internal long LastKeyFrameRequestAt { get; set; } = long.MinValue;
+
+    /// <summary>Son du micro convenu à la connexion : « pcm_s16le » ou « none » (ancien téléphone).</summary>
+    public string AudioTransport { get; set; } = "none";
+
+    /// <summary>Blocs de son reçus de ce téléphone (20 ms chacun).</summary>
+    public long AudioPacketsReceived { get; internal set; }
+
+    internal Audio.PcmResampler AudioResampler { get; } = new();
+    internal long AudioExpectedTimestampUs { get; set; } = -1;
 }
 
 /// <summary>
@@ -81,6 +90,12 @@ public sealed class CameraServer : IDisposable
     public event Action<string>? OnCameraDisconnected;
     public event Action<CameraClient>? OnTelemetryReceived;
     public event Action<string, byte[]>? OnCameraFrameReceived;
+
+    /// <summary>
+    /// Son d'un téléphone, déjà au format du bus de la régie : 44,1 kHz stéréo 16 bits entrelacé
+    /// (voir <see cref="Audio.CameraAudioRouter"/>, qui le verse dans la piste « Audio Caméra Mobile »).
+    /// </summary>
+    public event Action<string, short[]>? OnCameraAudioReceived;
     public event Action<bool>? OnStreamingStateChanged;
     public event Action<bool>? OnRecordingStateChanged;
 
@@ -683,7 +698,13 @@ public sealed class CameraServer : IDisposable
                     {
                         // Flux H.264 continu ; une version de format inconnue est ignorée, jamais prise pour un JPEG.
                         if (CameraVideoPacket.TryParse(frame, out var packet))
-                            HandleVideoPacket(client, socket, packet);
+                        {
+                            if (packet.Kind == CameraVideoKind.AudioPcm)
+                                HandleAudioPacket(client, socket, packet);
+                            else
+                                HandleVideoPacket(client, socket, packet);
+                        }
+
                         continue;
                     }
 
@@ -907,6 +928,14 @@ public sealed class CameraServer : IDisposable
         client.DecoderFailed = false;
         client.LastKeyFrameRequestAt = long.MinValue;
         client.VideoTransport = client.AnnouncedH264 && VideoDecoderFactory != null ? "h264" : "jpeg";
+
+        // Son : le téléphone l'envoie seulement si la régie le confirme (une régie ancienne le prendrait pour une image).
+        client.AudioTransport = ReadStringArray(root, "audio_codecs")
+            .Any(codec => codec.Equals(CameraAudioPayload.Codec, StringComparison.OrdinalIgnoreCase))
+            ? CameraAudioPayload.Codec
+            : "none";
+        client.AudioResampler.Reset();
+        client.AudioExpectedTimestampUs = -1;
     }
 
     private static string AckJson(CameraClient client)
@@ -923,7 +952,40 @@ public sealed class CameraServer : IDisposable
             ["studio_name"] = client.StudioLabel,
             ["tally"] = "standby",
             ["video_transport"] = client.VideoTransport,
+            ["audio_transport"] = client.AudioTransport,
         });
+    }
+
+    /// <summary>
+    /// Son du micro d'un téléphone : converti au format du bus (44,1 kHz stéréo) puis transmis
+    /// par <see cref="OnCameraAudioReceived"/>. Le vumètre du téléphone suit le son réellement reçu.
+    /// </summary>
+    private void HandleAudioPacket(CameraClient client, WebSocket socket, CameraVideoPacket packet)
+    {
+        if (!CameraAudioPayload.TryParse(packet.Payload, out var audio))
+            return;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(client.Socket, socket))
+                return;
+        }
+
+        // Saut dans l'horodatage (micro coupé puis rouvert) : on n'interpole pas à travers le silence.
+        var frames = audio.Pcm.Length / (2 * audio.Channels);
+        if (client.AudioExpectedTimestampUs >= 0 && Math.Abs(packet.TimestampUs - client.AudioExpectedTimestampUs) > 100_000)
+            client.AudioResampler.Reset();
+        client.AudioExpectedTimestampUs = packet.TimestampUs + (frames * 1_000_000L / audio.SampleRate);
+
+        var stereo = client.AudioResampler.ToStereo44k(audio.Pcm.Span, audio.SampleRate, audio.Channels);
+        if (stereo.Length == 0)
+            return;
+        lock (_gate)
+        {
+            client.AudioPacketsReceived++;
+            client.AudioLevel = Audio.PcmResampler.LevelOf(stereo);
+        }
+
+        OnCameraAudioReceived?.Invoke(client.StreamName, stereo);
     }
 
     /// <summary>Range une image JPEG (reçue telle quelle ou décodée du flux H.264) pour la suite de la régie.</summary>
@@ -1218,6 +1280,7 @@ public sealed class CameraServer : IDisposable
                     ["bitrate_kbps"] = phone.BitrateKbps > 0 ? phone.BitrateKbps : null,
                     ["tally"] = phone.CurrentTally.ToString().ToLowerInvariant(),
                     ["video_transport"] = phone.VideoTransport,
+                    ["audio_transport"] = phone.AudioTransport,
                     ["has_frame"] = GetCameraFrame(phone.StreamName) != null,
                 });
             }

@@ -25,6 +25,7 @@ namespace EeccStudio
         private readonly CameraServer _cameraServer;
         private AudioEngine? _audioEngine;
         private WebRtcSessionManager? _webRtcSessionManager;
+        private CameraAudioRouter? _cameraAudioRouter;
         private PhysicalCameraCapture? _physicalCameraCapture;
         private ScreenCaptureEngine? _screenCaptureEngine;
         private MediaVideoSource? _mediaVideoSource;
@@ -67,6 +68,8 @@ namespace EeccStudio
             _cameraServer = new CameraServer(port: 8089);
             _audioEngine = new AudioEngine();
             _webRtcSessionManager = new WebRtcSessionManager(_cameraServer, _audioEngine);
+            // Son des téléphones → pistes « Audio Caméra Mobile N » du mélangeur (programme, direct, enregistrement).
+            _cameraAudioRouter = new CameraAudioRouter(_cameraServer, _audioEngine);
             PublicProgramRelay.Shared.RenderAudio = frames => _audioEngine.RenderMaster(frames);
             FfmpegLocator.EnsureOnPath();
             _webRtcSessionManager.OnVideoFrameReceived += (slot, frame) =>
@@ -1105,6 +1108,13 @@ namespace EeccStudio
             foreach (var channel in _audioEngine.Channels)
                 _mixerStrips.Add(new MixerStrip(_audioEngine, channel));
             MixerStrips.ItemsSource = _mixerStrips;
+            // Piste ajoutée en cours de séance (son d'un 2e, 3e… téléphone) : sa tranche et son vumètre apparaissent.
+            AudioEngine engine = _audioEngine;
+            engine.ChannelAdded += channel => Dispatcher.InvokeAsync(() =>
+            {
+                if (!_mixerStrips.Any(strip => strip.Id == channel.Id))
+                    _mixerStrips.Add(new MixerStrip(engine, channel));
+            });
         }
 
         private void UpdateMixerMeters()
@@ -1476,6 +1486,7 @@ namespace EeccStudio
             _clockTimer.Stop();
             // Régie fermée = direct terminé dans EECC TV (sinon les fidèles voient un écran noir).
             EeccTvCatalog.EndLiveOnExit(TimeSpan.FromSeconds(4));
+            _cameraAudioRouter?.Dispose();
             _webRtcSessionManager?.Dispose();
             _physicalCameraCapture?.Dispose();
             _screenCaptureEngine?.Dispose();

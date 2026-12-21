@@ -21,7 +21,9 @@ La régie Windows qui parle à EECC Caméra est `apps/studio_native`. Transport 
 
 Jusqu'à **15 téléphones** en même temps. Le 16e reçoit un refus explicite. Les caméras physiques ajoutées dans les scènes ne prennent pas ces places.
 
-Le niveau audio, la batterie, le tally et la commande `toggle_torch` passent dans le même WebSocket. Il n'y a pas de piste audio séparée : le micro du téléphone n'est pas mixé dans le programme.
+La batterie, le tally et la commande `toggle_torch` passent dans le même WebSocket.
+
+**Son des téléphones** : un téléphone qui annonce `audio_codecs: ["pcm_s16le"]` reçoit `audio_transport: "pcm_s16le"` et envoie son micro (48 kHz mono, blocs de 20 ms). La régie le convertit au format du bus (44,1 kHz stéréo) et le verse dans la piste **Audio Caméra Mobile N** du mélangeur (`CameraAudioRouter`) : chaîne DSP, vumètre, enregistrement multipiste et bus programme (direct EECC TV, enregistrement, plateformes). La tranche d'un 2e, 3e… téléphone apparaît à son premier son. Le retard de ces pistes est plafonné à 250 ms pour rester calé sur l'image ; le réglage de retard (lipsync) de la piste permet d'affiner. Tous les téléphones reliés sont mélangés : baisser les tranches inutiles.
 
 ## Ce que « le même Wi-Fi » ne garantit pas
 

@@ -80,7 +80,8 @@ class H264EncoderChannel {
   }
 
   /// Confie une image YUV 4:2:0 du capteur à l'encodeur. Retourne `false` s'il est arrêté.
-  Future<bool> encode(CameraImage image, int timestampUs) async {
+  /// L'horodatage est posé côté Android, avec la même horloge que le micro.
+  Future<bool> encode(CameraImage image) async {
     if (_generation == 0 || image.planes.length < 3) return false;
     final y = image.planes[0];
     final u = image.planes[1];
@@ -97,7 +98,6 @@ class H264EncoderChannel {
             'uPixelStride': u.bytesPerPixel ?? 1,
             'vRowStride': v.bytesPerRow,
             'vPixelStride': v.bytesPerPixel ?? 1,
-            'ptsUs': timestampUs,
           }) ??
           false;
     } catch (_) {

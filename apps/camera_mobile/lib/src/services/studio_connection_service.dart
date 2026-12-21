@@ -71,6 +71,10 @@ class StudioConnectionService {
   String _videoTransport = 'jpeg';
   String _lastSentCodec = 'JPEG';
 
+  /// Formats de son que ce téléphone sait envoyer (`pcm_s16le` si le micro est utilisable).
+  List<String> audioCodecs = const [];
+  bool _audioAccepted = false;
+
   StudioConnectionService({
     required this.config,
     required this.onTallyChanged,
@@ -103,6 +107,9 @@ class StudioConnectionService {
 
   /// Transport accepté par la régie : `h264` (flux continu) ou `jpeg` (une image par message).
   String get videoTransport => _videoTransport;
+
+  /// La régie a accepté le son du micro (une régie ancienne ne sait pas le lire).
+  bool get audioAccepted => _audioAccepted;
   String currentResolution = '16K Ultra-HD';
 
   void setResolution(String res) {
@@ -189,6 +196,7 @@ class StudioConnectionService {
         'device_id': _deviceId,
         'protocol_version': 'eecc-lan-1',
         'video_codecs': videoCodecs,
+        'audio_codecs': audioCodecs,
       }));
       _handshakeTimeoutTimer?.cancel();
       _handshakeTimeoutTimer = Timer(handshakeTimeout, () {
@@ -208,6 +216,17 @@ class StudioConnectionService {
       _markDisconnected();
       _setPhase(StudioLinkPhase.disconnected);
       onRejected?.call('network', 'Connexion impossible : $error');
+    }
+  }
+
+  /// Envoie un paquet son (voir [AudioPayload]) si la régie l'a accepté.
+  void sendAudio(List<int> packet) {
+    if (!_isConnected || !_audioAccepted || _wsChannel == null) return;
+    try {
+      _wsChannel?.sink.add(packet);
+      _bytesSentThisSecond += packet.length;
+    } catch (_) {
+      _onSocketClosed();
     }
   }
 
@@ -329,6 +348,8 @@ class StudioConnectionService {
         _slotNumber = message['slot_number'] as int? ?? 0;
         // Une régie ancienne ne répond rien sur ce point : elle ne lit que le JPEG.
         _videoTransport = message['video_transport'] == 'h264' && videoCodecs.contains('h264') ? 'h264' : 'jpeg';
+        final audio = message['audio_transport'];
+        _audioAccepted = audio is String && audio.isNotEmpty && audioCodecs.contains(audio);
         if (_assignedSlot.isNotEmpty) {
           onSlotAssigned?.call(_assignedSlot, _slotNumber);
         }
@@ -467,6 +488,7 @@ class StudioConnectionService {
     final wasConnected = _isConnected;
     _isConnected = false;
     _videoTransport = 'jpeg';
+    _audioAccepted = false;
     _currentTally = TallyState.standby;
     _handshakeTimeoutTimer?.cancel();
     _telemetryTimer?.cancel();

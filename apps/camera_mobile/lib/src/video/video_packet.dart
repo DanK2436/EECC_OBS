@@ -10,7 +10,10 @@ enum VideoPacketKind {
   keyFrame(2),
 
   /// Image intermédiaire, qui dépend des précédentes.
-  deltaFrame(3);
+  deltaFrame(3),
+
+  /// Son du micro : PCM 16 bits (voir [AudioPayload]), même horloge que les images.
+  audioPcm(4);
 
   const VideoPacketKind(this.code);
   final int code;
@@ -31,7 +34,7 @@ enum VideoPacketKind {
 /// |--------|-----------------------------------------------------------|
 /// | 0-1    | « EV » (0x45 0x56)                                        |
 /// | 2      | version du format : 1                                     |
-/// | 3      | nature : 1 paramètres, 2 image clé, 3 image intermédiaire |
+/// | 3      | nature : 1 paramètres, 2 image clé, 3 image intermédiaire, 4 son PCM |
 /// | 4-11   | horodatage en microsecondes, entier non signé gros-boutiste |
 ///
 /// Une image JPEG commence toujours par 0xFF 0xD8 : la régie distingue donc
@@ -144,8 +147,50 @@ class H264PacketAssembler {
         return VideoPacket.encode(kind, timestampUs, data);
       case VideoPacketKind.deltaFrame:
         return VideoPacket.encode(kind, timestampUs, data);
+      case VideoPacketKind.audioPcm:
+        return null; // le son passe par AudioPayload, pas par l'encodeur vidéo
     }
   }
+}
+
+/// Contenu d'un paquet son ([VideoPacketKind.audioPcm]) :
+/// fréquence d'échantillonnage (4 octets, gros-boutiste), nombre de voies (1 octet),
+/// puis les échantillons PCM 16 bits petit-boutistes, entrelacés si stéréo.
+class AudioPayload {
+  static const int headerLength = 5;
+
+  /// Valeur de la négociation : téléphone `audio_codecs`, régie `audio_transport`.
+  static const String codec = 'pcm_s16le';
+
+  final int sampleRate;
+  final int channels;
+  final Uint8List pcm;
+
+  const AudioPayload(this.sampleRate, this.channels, this.pcm);
+
+  static Uint8List encode(int sampleRate, int channels, List<int> pcm) {
+    final out = Uint8List(headerLength + pcm.length);
+    out[0] = (sampleRate >> 24) & 0xFF;
+    out[1] = (sampleRate >> 16) & 0xFF;
+    out[2] = (sampleRate >> 8) & 0xFF;
+    out[3] = sampleRate & 0xFF;
+    out[4] = channels;
+    out.setRange(headerLength, out.length, pcm);
+    return out;
+  }
+
+  static AudioPayload? tryParse(Uint8List payload) {
+    if (payload.length < headerLength) return null;
+    final rate = (payload[0] << 24) | (payload[1] << 16) | (payload[2] << 8) | payload[3];
+    final channels = payload[4];
+    if (rate < 8000 || rate > 96000 || channels < 1 || channels > 2) return null;
+    if ((payload.length - headerLength) % (2 * channels) != 0) return null;
+    return AudioPayload(rate, channels, Uint8List.sublistView(payload, headerLength));
+  }
+
+  /// Paquet complet prêt à partir sur le WebSocket.
+  static Uint8List packet(int timestampUs, int sampleRate, int channels, List<int> pcm) =>
+      VideoPacket.encode(VideoPacketKind.audioPcm, timestampUs, encode(sampleRate, channels, pcm));
 }
 
 /// Réglages de l'encodeur H.264 du téléphone.

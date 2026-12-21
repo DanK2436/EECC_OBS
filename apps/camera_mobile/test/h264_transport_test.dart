@@ -69,6 +69,40 @@ void main() {
     await studio.close();
   });
 
+  test('le son du micro part seulement si la régie l\'accepte', () async {
+    final studio = await _VideoStudio.start(transport: 'h264', audioTransport: AudioPayload.codec);
+    final service = _service(studio.port)
+      ..videoCodecs = const ['h264', 'jpeg']
+      ..audioCodecs = const [AudioPayload.codec];
+    await service.connect();
+    await _until(() => service.isConnected);
+    expect(studio.announcedAudioCodecs, [AudioPayload.codec]);
+    expect(service.audioAccepted, isTrue);
+
+    service.sendAudio(AudioPayload.packet(20000, 48000, 1, List<int>.filled(1920, 0)));
+    await _until(() => studio.binary.isNotEmpty);
+    final packet = VideoPacket.tryParse(studio.binary.single)!;
+    expect(packet.kind, VideoPacketKind.audioPcm);
+    expect(packet.timestampUs, 20000);
+    expect(AudioPayload.tryParse(packet.payload)!.pcm.length, 1920);
+
+    service.disconnect();
+    await studio.close();
+
+    // Régie ancienne : aucun paquet son (elle le prendrait pour une image).
+    final old = await _VideoStudio.start(transport: null);
+    final oldService = _service(old.port)..audioCodecs = const [AudioPayload.codec];
+    await oldService.connect();
+    await _until(() => oldService.isConnected);
+    expect(oldService.audioAccepted, isFalse);
+    oldService.sendAudio(AudioPayload.packet(0, 48000, 1, [0, 0]));
+    await Future<void>.delayed(const Duration(milliseconds: 200));
+    expect(old.binary, isEmpty);
+
+    oldService.disconnect();
+    await old.close();
+  });
+
   test('un téléphone sans encodeur H.264 reste en JPEG même si la régie le propose', () async {
     final studio = await _VideoStudio.start(transport: 'h264');
     final service = _service(studio.port);
@@ -126,9 +160,10 @@ class _VideoStudio {
   WebSocket? _socket;
   int port = 0;
   List<String>? announcedCodecs;
+  List<String>? announcedAudioCodecs;
   final List<Uint8List> binary = [];
 
-  static Future<_VideoStudio> start({required String? transport}) async {
+  static Future<_VideoStudio> start({required String? transport, String? audioTransport}) async {
     final http = await HttpServer.bind(InternetAddress.loopbackIPv4, 0);
     final studio = _VideoStudio(http)..port = http.port;
     http.listen((request) async {
@@ -148,6 +183,8 @@ class _VideoStudio {
         if (message['type'] != 'handshake') return;
         final codecs = message['video_codecs'];
         studio.announcedCodecs = codecs is List ? codecs.map((value) => '$value').toList() : null;
+        final audioCodecs = message['audio_codecs'];
+        studio.announcedAudioCodecs = audioCodecs is List ? audioCodecs.map((value) => '$value').toList() : null;
         socket.add(jsonEncode({
           'type': 'handshake_ack',
           'session_id': 'session-video',
@@ -155,6 +192,7 @@ class _VideoStudio {
           'slot_number': 2,
           'studio_name': 'EECC Studio',
           if (transport != null) 'video_transport': transport,
+          if (audioTransport != null) 'audio_transport': audioTransport,
         }));
       });
     });

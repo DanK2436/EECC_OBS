@@ -1,5 +1,7 @@
 package cd.eecc.camera
 
+import android.Manifest
+import android.content.pm.PackageManager
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
@@ -20,10 +22,17 @@ class MainActivity: FlutterActivity() {
     private val mainHandler = Handler(Looper.getMainLooper())
     private var h264Events: EventChannel.EventSink? = null
     private var h264Encoder: H264Encoder? = null
+    private var audioEvents: EventChannel.EventSink? = null
+    private var pendingMicrophoneStart: MethodChannel.Result? = null
+
+    companion object {
+        private const val MICROPHONE_PERMISSION_REQUEST = 4801
+    }
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         configureH264(flutterEngine)
+        configureMicrophone(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cd.eecc.camera/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -166,6 +175,78 @@ class MainActivity: FlutterActivity() {
         }
     }
 
+    /**
+     * Son du téléphone : PCM 16 bits 48 kHz mono par blocs de 20 ms, horodaté avec la même
+     * horloge que les images. L'autorisation micro est demandée au premier démarrage.
+     */
+    private fun configureMicrophone(flutterEngine: FlutterEngine) {
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "cd.eecc.camera/audio/packets").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                audioEvents = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                audioEvents = null
+            }
+        })
+
+        MethodChannel(messenger, "cd.eecc.camera/audio").setMethodCallHandler { call, result ->
+            when (call.method) {
+                "start" -> {
+                    if (hasMicrophonePermission()) {
+                        result.success(microphone.start())
+                    } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+                        // Réponse donnée dans onRequestPermissionsResult.
+                        pendingMicrophoneStart?.success(0)
+                        pendingMicrophoneStart = result
+                        requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), MICROPHONE_PERMISSION_REQUEST)
+                    } else {
+                        result.success(0)
+                    }
+                }
+                "stop" -> {
+                    microphone.stop()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private val microphone by lazy {
+        PhoneMicrophone(
+            onChunk = { generation, ptsUs, pcm, level ->
+                mainHandler.post {
+                    audioEvents?.success(hashMapOf<String, Any>(
+                        "gen" to generation,
+                        "ptsUs" to ptsUs,
+                        "data" to pcm,
+                        "level" to level,
+                    ))
+                }
+            },
+            onFailure = { generation, message ->
+                mainHandler.post {
+                    audioEvents?.success(hashMapOf<String, Any>("gen" to generation, "error" to message))
+                }
+            },
+        )
+    }
+
+    private fun hasMicrophonePermission(): Boolean =
+        Build.VERSION.SDK_INT < Build.VERSION_CODES.M ||
+            checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED
+
+    override fun onRequestPermissionsResult(requestCode: Int, permissions: Array<out String>, grantResults: IntArray) {
+        super.onRequestPermissionsResult(requestCode, permissions, grantResults)
+        if (requestCode != MICROPHONE_PERMISSION_REQUEST) return
+        val pending = pendingMicrophoneStart ?: return
+        pendingMicrophoneStart = null
+        val granted = grantResults.isNotEmpty() && grantResults[0] == PackageManager.PERMISSION_GRANTED
+        pending.success(if (granted) microphone.start() else 0)
+    }
+
     private fun yuvFrameOf(call: MethodCall): YuvFrame? {
         val y = call.argument<ByteArray>("y") ?: return null
         val u = call.argument<ByteArray>("u") ?: return null
@@ -173,8 +254,8 @@ class MainActivity: FlutterActivity() {
         val width = call.argument<Int>("width") ?: 0
         val height = call.argument<Int>("height") ?: 0
         if (width <= 0 || height <= 0) return null
-        // Un entier Dart arrive en Int ou en Long selon sa taille.
-        val ptsUs = (call.argument<Any>("ptsUs") as? Number)?.toLong() ?: 0L
+        // Horloge commune avec le micro : l'image et le son se recalent côté régie.
+        val ptsUs = MediaClock.nowUs()
         return YuvFrame(
             y = y,
             u = u,
@@ -235,6 +316,7 @@ class MainActivity: FlutterActivity() {
             h264Encoder?.stop()
         }
         h264Encoder = null
+        microphone.stop()
         encoderExecutor.shutdownNow()
         super.onDestroy()
     }

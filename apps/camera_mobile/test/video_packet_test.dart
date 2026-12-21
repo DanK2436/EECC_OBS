@@ -120,6 +120,41 @@ void main() {
     });
   });
 
+  group('AudioPayload', () {
+    // Vecteur partagé avec CameraVideoTransportTests.cs (Audio_SharedVector_MatchesThePhoneFormat).
+    final audioVector = Uint8List.fromList([
+      0x45, 0x56, 0x01, 0x04, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0F, 0x42, 0x40, //
+      0x00, 0x00, 0xBB, 0x80, 0x01, //
+      0x00, 0x00, 0xFF, 0x7F, 0x01, 0x80, 0xFF, 0xFF,
+    ]);
+    final pcm = [0x00, 0x00, 0xFF, 0x7F, 0x01, 0x80, 0xFF, 0xFF];
+
+    test('paquet son : 48 kHz mono, même en-tête que la vidéo', () {
+      expect(AudioPayload.packet(1000000, 48000, 1, pcm), audioVector);
+
+      final packet = VideoPacket.tryParse(audioVector)!;
+      expect(packet.kind, VideoPacketKind.audioPcm);
+      expect(packet.timestampUs, 1000000);
+      final audio = AudioPayload.tryParse(packet.payload)!;
+      expect(audio.sampleRate, 48000);
+      expect(audio.channels, 1);
+      expect(audio.pcm, pcm);
+    });
+
+    test('un contenu son incohérent est refusé', () {
+      expect(AudioPayload.tryParse(Uint8List.fromList([0, 0, 0xBB])), isNull);
+      // 7 octets de PCM : pas un nombre entier d'échantillons 16 bits.
+      expect(AudioPayload.tryParse(AudioPayload.encode(48000, 1, [1, 2, 3, 4, 5, 6, 7])), isNull);
+      expect(AudioPayload.tryParse(AudioPayload.encode(48000, 3, [0, 0, 0, 0, 0, 0])), isNull);
+      expect(AudioPayload.tryParse(AudioPayload.encode(1000, 1, [0, 0])), isNull);
+      expect(AudioPayload.tryParse(AudioPayload.encode(44100, 2, [0, 0, 0, 0]))!.channels, 2);
+    });
+
+    test('l\'assembleur vidéo n\'émet jamais de paquet son', () {
+      expect(H264PacketAssembler().build(VideoPacketKind.audioPcm.code, 0, Uint8List.fromList(pcm)), isNull);
+    });
+  });
+
   group('H264Settings', () {
     test('débit entre 4 et 8 Mbit/s selon la définition', () {
       expect(H264Settings.bitrateFor(1280, 720, 30), 4000000);

@@ -6,7 +6,11 @@ Téléphone Android relié à EECC Studio natif sur le réseau local.
 
 1. Studio affiche un QR à usage unique (3 minutes) avec l'adresse privée détectée, le port 8089 et un jeton aléatoire.
 2. **Scanner le QR Code EECC Studio**. L'application explique la demande d'autorisation caméra, puis demande de confirmer le Studio.
-3. Après l'accusé `handshake_ack`, les images du capteur partent **en continu**, une par une, en JPEG sur `ws://adresse:8089/camera/control` (flux d'images de type MJPEG, pas une vidéo compressée H.264).
+3. Après l'accusé `handshake_ack`, la vidéo part **en continu** sur `ws://adresse:8089/camera/control` :
+   - **Vidéo H.264** (cas normal) : l'encodeur matériel du téléphone (MediaCodec, Android 6 ou plus) compresse le flux du capteur en 720p30 par défaut, 4 à 8 Mbit/s, une image clé par seconde, profil baseline (pas d'images B). Chaque message binaire porte un en-tête de 12 octets (`EV`, version 1, nature, horodatage en µs) suivi des unités NAL Annex-B. Les paramètres SPS/PPS sont replacés devant chaque image clé.
+   - **Images JPEG** (repli) : une image par message, comme avant, si le téléphone n'a pas d'encodeur utilisable, si la régie est ancienne ou n'a pas ffmpeg, ou si l'encodeur échoue.
+
+   Le téléphone annonce `video_codecs: ["h264", "jpeg"]` dans le `handshake` ; la régie répond `video_transport: "h264"` ou `"jpeg"` dans `handshake_ack`. Elle peut ensuite demander une image clé (`key_frame_request`) ou le retour au JPEG (`video_transport`). Le bandeau du bas indique « Vidéo H.264 » ou « Images JPEG ».
 4. Le nom reçu (`Cam-1` … `Cam-15`) identifie ce téléphone dans la régie.
 5. Une coupure réseau retente la session quelques fois. **Reconnecter** reprend la même place tant que les 45 secondes de grâce ne sont pas passées. Un refus (jeton expiré, déjà utilisé, 16e téléphone) est affiché et n'est pas retenté.
 
@@ -14,7 +18,7 @@ Téléphone Android relié à EECC Studio natif sur le réseau local.
 
 Le niveau audio annoncé à la régie, le tally et la torche restent sur ce WebSocket. Il n'y a pas de flux audio séparé : le micro du téléphone n'est pas mixé dans le programme du Studio.
 
-`WebrtcCameraStreamService` (WebRTC H.264/HEVC) n'est pas un vrai transport : il n'ouvre aucune connexion WebRTC, envoie seulement une offre SDP et affiche des valeurs de débit et d'images par seconde fixées par le code. La vidéo reçue par Studio est uniquement le flux JPEG ci-dessus.
+Il n'y a pas de WebRTC : la vidéo reçue par Studio est uniquement le flux H.264 ou JPEG ci-dessus.
 
 ## Limites
 
@@ -24,4 +28,4 @@ Le dossier `ios/` n'existe pas dans ce dépôt. Aucune application iOS n'est liv
 
 ## Tests
 
-`flutter test` vérifie le refus des jetons invalides, expirés ou de démonstration, et la politique de reconnexion. Il ne filme pas un capteur et ne mesure pas 15 téléphones.
+`flutter test` vérifie le refus des jetons invalides, expirés ou de démonstration, la politique de reconnexion, le format des paquets vidéo (`video_packet_test.dart`, même vecteur d'octets que les tests de la régie), la cadence d'envoi et la négociation H.264/JPEG avec une régie simulée (`h264_transport_test.dart`). Il ne filme pas un capteur, n'exécute pas l'encodeur MediaCodec et ne mesure pas 15 téléphones : cela demande un essai sur un vrai téléphone.

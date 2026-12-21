@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 import 'dart:typed_data';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -11,6 +12,8 @@ import '../models/session_config.dart';
 import '../pairing/studio_link_phase.dart';
 import '../services/router_supabase_sync_service.dart';
 import '../services/studio_connection_service.dart';
+import '../video/h264_encoder_channel.dart';
+import '../video/video_packet.dart';
 
 /// Écran Caméra Active d'EECC Caméra
 /// Supporte les 13 réglages colorimétriques & audio en direct sans coupure de connexion
@@ -62,12 +65,24 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
   double _maxZoom = 4.0;
   double _baseScale = 1.0;
 
-  // Configuration Haute Performance (1080p continu à 30-60 FPS sans saturation)
+  // 720p par défaut : flux continu fiable sur le Wi-Fi de l'église.
   ResolutionPreset _currentResolution = ResolutionPreset.high;
-  // Cadence réellement tenable en JPEG sur le Wi-Fi local : au-delà, les images
-  // s'accumulent dans le téléphone et le flux se fige.
-  int _targetFps = 25;
-  DateTime _lastFrameSentAt = DateTime.fromMillisecondsSinceEpoch(0);
+  int _targetFps = 30;
+  // En repli JPEG, au-delà de 25 i/s les images s'accumulent dans le téléphone.
+  static const int _jpegMaxFps = 25;
+  final FramePacer _pacer = FramePacer(30);
+  final Stopwatch _videoClock = Stopwatch()..start();
+
+  // Flux vidéo continu H.264 (encodeur matériel), JPEG en repli.
+  final H264EncoderChannel _h264 = H264EncoderChannel();
+  final H264PacketAssembler _h264Packets = H264PacketAssembler();
+  bool _h264Supported = false;
+  bool _h264Failed = false;
+  bool _h264Running = false;
+  int _h264Session = 0;
+  int _h264Width = 0;
+  int _h264Height = 0;
+  int _h264Fps = 0;
   bool _isFlipped180 = false;
   bool _showRuleOfThirds = false;
 
@@ -91,6 +106,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     _supabaseSyncTimer?.cancel();
     _keepAwake(false);
     _stopContinuousStreaming();
+    _h264.dispose();
     _cameraController?.dispose();
     _connectionService.dispose();
     SystemChrome.setPreferredOrientations([
@@ -244,10 +260,97 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       onStatus: (status) {
         if (mounted) setState(() => _linkMessage = status);
       },
+      onVideoTransportChanged: (transport) {
+        if (transport != 'h264') _stopH264();
+        if (mounted) setState(() {});
+      },
+      onKeyFrameRequested: () {
+        if (!_h264Running) return;
+        if (_h264Packets.config == null) {
+          // Paramètres SPS/PPS perdus : l'encodeur repart à l'image suivante et les redonne.
+          _h264Running = false;
+        } else {
+          _h264.requestKeyFrame();
+        }
+      },
     );
 
     _connectionService.setResolution(_getResolutionLabel(_currentResolution));
+    _h264.listen(onChunk: _onEncodedChunk, onError: _onH264Error);
+    _connectWithVideoCapabilities();
+  }
+
+  /// Annonce à la régie les formats que ce téléphone sait produire, puis se connecte.
+  Future<void> _connectWithVideoCapabilities() async {
+    final supported = Platform.isAndroid && await H264EncoderChannel.isSupported();
+    if (!mounted) return;
+    _h264Supported = supported;
+    _connectionService.videoCodecs = supported ? const ['h264', 'jpeg'] : const ['jpeg'];
     _connectionService.connect();
+  }
+
+  bool get _useH264 =>
+      _h264Supported && !_h264Failed && _connectionService.videoTransport == 'h264';
+
+  void _onEncodedChunk(EncodedVideoChunk chunk) {
+    if (!_h264Running || !_isConnected) return;
+    final packet = _h264Packets.build(chunk.kind, chunk.timestampUs, chunk.data);
+    if (packet == null) return;
+    _connectionService.sendVideoFrame(
+      packet,
+      countsAsFrame: chunk.kind != VideoPacketKind.config.code,
+    );
+  }
+
+  void _onH264Error(String message) {
+    // L'encodeur a lâché : on continue en images JPEG pour toute la séance.
+    _h264Failed = true;
+    _stopH264();
+    if (mounted) setState(() {});
+  }
+
+  void _stopH264() {
+    _h264Session++;
+    if (!_h264Running && _h264Width == 0) return;
+    _h264Running = false;
+    _h264Width = 0;
+    _h264Height = 0;
+    _h264Fps = 0;
+    _h264Packets.reset();
+    _h264.stop();
+  }
+
+  /// Confie l'image à l'encodeur H.264 ; le démarre (ou le redémarre) si la taille ou la cadence change.
+  Future<bool> _encodeH264(CameraImage image) async {
+    final width = image.width;
+    final height = image.height;
+    if (!_h264Running || width != _h264Width || height != _h264Height || _targetFps != _h264Fps) {
+      final session = ++_h264Session;
+      _h264Running = false;
+      await _h264.stop();
+      _h264Packets.reset();
+      final started = await _h264.start(
+        width: width,
+        height: height,
+        fps: _targetFps,
+        bitrate: H264Settings.bitrateFor(width, height, _targetFps),
+      );
+      // Arrêté pendant le démarrage (déconnexion, repli JPEG) : l'arrêt a déjà été transmis.
+      if (session != _h264Session) return true;
+      if (!started) {
+        _h264Failed = true;
+        _h264Running = false;
+        _h264Width = 0;
+        if (mounted) setState(() {});
+        return false;
+      }
+      _h264Running = true;
+      _h264Width = width;
+      _h264Height = height;
+      _h264Fps = _targetFps;
+      if (mounted) setState(() {});
+    }
+    return _h264.encode(image, _videoClock.elapsedMicroseconds);
   }
 
   Future<void> _keepAwake(bool on) async {
@@ -274,16 +377,22 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     if (controller != null && controller.value.isStreamingImages) {
       controller.stopImageStream();
     }
+    _stopH264();
+    _pacer.reset();
   }
 
   Future<void> _onSensorFrame(CameraImage image) async {
     if (!_isStreamingFrames || !_isConnected || _isCapturing) return;
-    // Cadence régulière : on saute les images reçues trop tôt au lieu de les empiler.
-    final now = DateTime.now();
-    if (now.difference(_lastFrameSentAt).inMilliseconds < (1000 / _targetFps).floor()) return;
-    _lastFrameSentAt = now;
+    final useH264 = _useH264;
+    // Cadence régulière : on saute les images en trop au lieu de les empiler.
+    _pacer.fps = useH264 ? _targetFps : math.min(_targetFps, _jpegMaxFps);
+    if (!_pacer.shouldSend(_videoClock.elapsedMicroseconds)) return;
     _isCapturing = true;
     try {
+      if (useH264 && image.planes.length >= 3) {
+        if (await _encodeH264(image)) return;
+        // Encodeur indisponible : cette image part en JPEG.
+      }
       if (image.format.group == ImageFormatGroup.jpeg && image.planes.isNotEmpty) {
         _connectionService.sendVideoFrame(image.planes.first.bytes);
         return;
@@ -411,20 +520,21 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     setState(() {});
   }
 
+  // Définitions réelles du plugin caméra sur Android (high = 720p, medium = 480p).
   String _getResolutionLabel(ResolutionPreset preset) {
     switch (preset) {
       case ResolutionPreset.max:
-        return '16K HD (Plein Capteur)';
+        return 'Maximum du capteur';
       case ResolutionPreset.ultraHigh:
-        return '4K UHD (2160p)';
+        return '4K (2160p)';
       case ResolutionPreset.veryHigh:
-        return '1080p FHD Pro';
+        return '1080p';
       case ResolutionPreset.high:
-        return '1080p FHD';
+        return '720p';
       case ResolutionPreset.medium:
-        return '720p HD';
+        return '480p';
       case ResolutionPreset.low:
-        return '480p SD';
+        return '240p';
     }
   }
 
@@ -684,6 +794,18 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                             onPressed: () => setState(() => _isScreenLocked = false),
                             child: Text('Déverrouiller', style: CamType.ui(size: 15, weight: FontWeight.w700, color: EeccCamColors.telemetryGauge)),
                           ),
+                        if (_phase == StudioLinkPhase.connected) ...[
+                          Tooltip(
+                            message: _h264Running
+                                ? 'Vidéo continue, compressée par le téléphone'
+                                : 'Repli : une image JPEG à la fois',
+                            child: Text(
+                              _h264Running ? 'Vidéo H.264' : 'Images JPEG',
+                              style: CamType.figures(color: EeccCamColors.telemetryGauge),
+                            ),
+                          ),
+                          const SizedBox(width: 12),
+                        ],
                         Text(
                           _measuredFps > 0 ? '$_measuredFps/$_targetFps i/s' : '$_targetFps i/s',
                           style: CamType.figures(color: EeccCamColors.telemetryGauge),
@@ -917,7 +1039,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                           _buildQualityChip('Maximum du capteur', ResolutionPreset.max, setModalState),
                           _buildQualityChip('4K', ResolutionPreset.ultraHigh, setModalState),
                           _buildQualityChip('1080p', ResolutionPreset.veryHigh, setModalState),
-                          _buildQualityChip('720p', ResolutionPreset.medium, setModalState),
+                          _buildQualityChip('720p, recommandé', ResolutionPreset.high, setModalState),
                         ],
                       ),
                       const SizedBox(height: 18),
@@ -927,8 +1049,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
                         spacing: 8,
                         runSpacing: 8,
                         children: [
-                          _buildFpsChip(30, '30, très fluide', setModalState),
-                          _buildFpsChip(25, '25, recommandé', setModalState),
+                          _buildFpsChip(30, '30, recommandé', setModalState),
+                          _buildFpsChip(25, '25', setModalState),
                           _buildFpsChip(15, '15, Wi-Fi faible', setModalState),
                         ],
                       ),
@@ -977,6 +1099,8 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
         if (selected) {
           setModalState(() => _currentResolution = preset);
           setState(() => _currentResolution = preset);
+          // Nouvelle définition : on redonne sa chance à l'encodeur H.264.
+          _h264Failed = false;
           if (_availableCameras.isNotEmpty) {
             _setupCameraController(_availableCameras[_selectedCameraIndex]);
           }

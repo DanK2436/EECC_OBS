@@ -10,6 +10,7 @@ import '../models/device_telemetry.dart';
 import '../models/session_config.dart';
 import '../pairing/reconnect_policy.dart';
 import '../pairing/studio_link_phase.dart';
+import '../video/video_packet.dart';
 
 /// Liaison WebSocket réelle avec EECC Studio.
 /// L'état connecté n'est posé qu'après un handshake_ack de la régie.
@@ -27,6 +28,12 @@ class StudioConnectionService {
   final void Function(String sdp)? onWebRtcAnswerReceived;
   final void Function(String candidate, String? sdpMid, int sdpMLineIndex)? onIceCandidateReceived;
   final void Function(bool ready)? onWebRtcReadyReceived;
+
+  /// La régie a choisi (ou changé) le transport vidéo : `h264` ou `jpeg`.
+  final void Function(String transport)? onVideoTransportChanged;
+
+  /// La régie a besoin d'une image clé (décodeur qui démarre ou qui a pris du retard).
+  final void Function()? onKeyFrameRequested;
   final Duration handshakeTimeout;
 
   final Battery _battery = Battery();
@@ -58,6 +65,12 @@ class StudioConnectionService {
   int _currentRealBitrateKbps = 0;
   DateTime _lastRateCalculation = DateTime.now();
 
+  /// Formats vidéo que ce téléphone sait produire, annoncés à la régie à la connexion.
+  /// `h264` n'est ajouté que si l'encodeur matériel est disponible.
+  List<String> videoCodecs = const ['jpeg'];
+  String _videoTransport = 'jpeg';
+  String _lastSentCodec = 'JPEG';
+
   StudioConnectionService({
     required this.config,
     required this.onTallyChanged,
@@ -72,6 +85,8 @@ class StudioConnectionService {
     this.onWebRtcAnswerReceived,
     this.onIceCandidateReceived,
     this.onWebRtcReadyReceived,
+    this.onVideoTransportChanged,
+    this.onKeyFrameRequested,
     this.handshakeTimeout = const Duration(seconds: 8),
   });
 
@@ -85,6 +100,9 @@ class StudioConnectionService {
   String get deviceId => _deviceId;
   int get realFps => _currentRealFps;
   int get realBitrateKbps => _currentRealBitrateKbps;
+
+  /// Transport accepté par la régie : `h264` (flux continu) ou `jpeg` (une image par message).
+  String get videoTransport => _videoTransport;
   String currentResolution = '16K Ultra-HD';
 
   void setResolution(String res) {
@@ -170,6 +188,7 @@ class StudioConnectionService {
         'device_model': 'EECC Caméra',
         'device_id': _deviceId,
         'protocol_version': 'eecc-lan-1',
+        'video_codecs': videoCodecs,
       }));
       _handshakeTimeoutTimer?.cancel();
       _handshakeTimeoutTimer = Timer(handshakeTimeout, () {
@@ -192,12 +211,15 @@ class StudioConnectionService {
     }
   }
 
-  void sendVideoFrame(List<int> jpegBytes) {
+  /// Envoie une image JPEG ou un paquet H.264 (voir [VideoPacket]).
+  /// Les paramètres H.264 (SPS/PPS) ne comptent pas comme une image.
+  void sendVideoFrame(List<int> bytes, {bool countsAsFrame = true}) {
     if (!_isConnected || _wsChannel == null) return;
     try {
-      _wsChannel?.sink.add(jpegBytes);
-      _framesSentThisSecond++;
-      _bytesSentThisSecond += jpegBytes.length;
+      _wsChannel?.sink.add(bytes);
+      _lastSentCodec = VideoPacket.hasSignature(bytes) ? 'H.264' : 'JPEG';
+      if (countsAsFrame) _framesSentThisSecond++;
+      _bytesSentThisSecond += bytes.length;
       final elapsedMs = DateTime.now().difference(_lastRateCalculation).inMilliseconds;
       if (elapsedMs >= 1000) {
         _currentRealFps = ((_framesSentThisSecond * 1000) / elapsedMs).round();
@@ -305,11 +327,14 @@ class StudioConnectionService {
         _sessionId = session.trim();
         _assignedSlot = message['assigned_slot'] as String? ?? '';
         _slotNumber = message['slot_number'] as int? ?? 0;
+        // Une régie ancienne ne répond rien sur ce point : elle ne lit que le JPEG.
+        _videoTransport = message['video_transport'] == 'h264' && videoCodecs.contains('h264') ? 'h264' : 'jpeg';
         if (_assignedSlot.isNotEmpty) {
           onSlotAssigned?.call(_assignedSlot, _slotNumber);
         }
         _isConnected = true;
         _setPhase(StudioLinkPhase.connected);
+        onVideoTransportChanged?.call(_videoTransport);
         onConnectionStatusChanged(true);
         onStatus?.call(_assignedSlot.isEmpty ? 'Session $_sessionId' : 'Session $_assignedSlot');
         _initBatteryMonitoring();
@@ -343,6 +368,15 @@ class StudioConnectionService {
         onTallyChanged(_currentTally);
       } else if (type == 'command') {
         onRemoteCommandReceived?.call(message['command'] as String? ?? '', message['payload']);
+      } else if (type == 'key_frame_request') {
+        onKeyFrameRequested?.call();
+      } else if (type == 'video_transport') {
+        // La régie ne peut plus décoder le H.264 (ffmpeg absent ou en échec) : retour au JPEG.
+        final transport = message['transport'] == 'h264' && videoCodecs.contains('h264') ? 'h264' : 'jpeg';
+        if (transport != _videoTransport) {
+          _videoTransport = transport;
+          onVideoTransportChanged?.call(transport);
+        }
       } else if (type == 'sdp_offer') {
         onWebRtcOfferReceived?.call(
           message['sdp'] as String? ?? '',
@@ -408,7 +442,7 @@ class StudioConnectionService {
         fps: _currentRealFps,
         droppedFrames: 0,
         resolution: currentResolution,
-        codec: 'H.264 / WebRTC',
+        codec: _lastSentCodec,
       );
       try {
         _wsChannel?.sink.add(jsonEncode({
@@ -432,6 +466,7 @@ class StudioConnectionService {
   void _onSocketClosed() {
     final wasConnected = _isConnected;
     _isConnected = false;
+    _videoTransport = 'jpeg';
     _currentTally = TallyState.standby;
     _handshakeTimeoutTimer?.cancel();
     _telemetryTimer?.cancel();

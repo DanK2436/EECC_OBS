@@ -3,18 +3,27 @@ package cd.eecc.camera
 import android.graphics.ImageFormat
 import android.graphics.Rect
 import android.graphics.YuvImage
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.WindowManager
 import io.flutter.embedding.android.FlutterActivity
 import io.flutter.embedding.engine.FlutterEngine
+import io.flutter.plugin.common.EventChannel
+import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.ByteArrayOutputStream
 import java.util.concurrent.Executors
 
 class MainActivity: FlutterActivity() {
     private val encoderExecutor = Executors.newSingleThreadExecutor()
+    private val mainHandler = Handler(Looper.getMainLooper())
+    private var h264Events: EventChannel.EventSink? = null
+    private var h264Encoder: H264Encoder? = null
 
     override fun configureFlutterEngine(flutterEngine: FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        configureH264(flutterEngine)
         MethodChannel(flutterEngine.dartExecutor.binaryMessenger, "cd.eecc.camera/device")
             .setMethodCallHandler { call, result ->
                 when (call.method) {
@@ -80,6 +89,107 @@ class MainActivity: FlutterActivity() {
             }
     }
 
+    /**
+     * Flux vidéo continu : encodeur H.264 matériel. Les sorties (unités NAL) repartent
+     * vers Dart par un EventChannel, qui les envoie à la régie sur le WebSocket.
+     */
+    private fun configureH264(flutterEngine: FlutterEngine) {
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        EventChannel(messenger, "cd.eecc.camera/h264/packets").setStreamHandler(object : EventChannel.StreamHandler {
+            override fun onListen(arguments: Any?, events: EventChannel.EventSink?) {
+                h264Events = events
+            }
+
+            override fun onCancel(arguments: Any?) {
+                h264Events = null
+            }
+        })
+
+        MethodChannel(messenger, "cd.eecc.camera/h264").setMethodCallHandler { call, result ->
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.M) {
+                // Android 5 : pas de MediaCodec asynchrone, la caméra reste en images JPEG.
+                when (call.method) {
+                    "isSupported" -> result.success(false)
+                    "start" -> result.success(0)
+                    "encode" -> result.success(false)
+                    "requestKeyFrame", "setBitrate", "stop" -> result.success(null)
+                    else -> result.notImplemented()
+                }
+                return@setMethodCallHandler
+            }
+            when (call.method) {
+                "isSupported" -> result.success(H264Encoder.isSupported())
+                "start" -> {
+                    val width = call.argument<Int>("width") ?: 0
+                    val height = call.argument<Int>("height") ?: 0
+                    val fps = call.argument<Int>("fps") ?: 30
+                    val bitrate = call.argument<Int>("bitrate") ?: 4_000_000
+                    val encoder = h264Encoder ?: H264Encoder(
+                        onOutput = { generation, kind, ptsUs, data ->
+                            mainHandler.post {
+                                h264Events?.success(hashMapOf<String, Any>(
+                                    "gen" to generation,
+                                    "kind" to kind,
+                                    "ptsUs" to ptsUs,
+                                    "data" to data,
+                                ))
+                            }
+                        },
+                        onFailure = { generation, message ->
+                            mainHandler.post {
+                                h264Events?.success(hashMapOf<String, Any>("gen" to generation, "error" to message))
+                            }
+                        },
+                    ).also { h264Encoder = it }
+                    result.success(encoder.start(width, height, fps, bitrate))
+                }
+                "encode" -> {
+                    val frame = yuvFrameOf(call)
+                    val encoder = h264Encoder
+                    result.success(frame != null && encoder != null && encoder.encode(frame))
+                }
+                "requestKeyFrame" -> {
+                    h264Encoder?.requestKeyFrame()
+                    result.success(null)
+                }
+                "setBitrate" -> {
+                    val bitrate = call.argument<Int>("bitrate") ?: 0
+                    if (bitrate > 0) h264Encoder?.setBitrate(bitrate)
+                    result.success(null)
+                }
+                "stop" -> {
+                    h264Encoder?.stop()
+                    result.success(null)
+                }
+                else -> result.notImplemented()
+            }
+        }
+    }
+
+    private fun yuvFrameOf(call: MethodCall): YuvFrame? {
+        val y = call.argument<ByteArray>("y") ?: return null
+        val u = call.argument<ByteArray>("u") ?: return null
+        val v = call.argument<ByteArray>("v") ?: return null
+        val width = call.argument<Int>("width") ?: 0
+        val height = call.argument<Int>("height") ?: 0
+        if (width <= 0 || height <= 0) return null
+        // Un entier Dart arrive en Int ou en Long selon sa taille.
+        val ptsUs = (call.argument<Any>("ptsUs") as? Number)?.toLong() ?: 0L
+        return YuvFrame(
+            y = y,
+            u = u,
+            v = v,
+            width = width,
+            height = height,
+            yRowStride = call.argument<Int>("yRowStride") ?: width,
+            uRowStride = call.argument<Int>("uRowStride") ?: (width / 2),
+            uPixelStride = call.argument<Int>("uPixelStride") ?: 1,
+            vRowStride = call.argument<Int>("vRowStride") ?: (width / 2),
+            vPixelStride = call.argument<Int>("vPixelStride") ?: 1,
+            ptsUs = ptsUs,
+        )
+    }
+
     private fun yuv420ToNv21(
         y: ByteArray,
         u: ByteArray,
@@ -121,6 +231,10 @@ class MainActivity: FlutterActivity() {
     }
 
     override fun onDestroy() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.M) {
+            h264Encoder?.stop()
+        }
+        h264Encoder = null
         encoderExecutor.shutdownNow()
         super.onDestroy()
     }

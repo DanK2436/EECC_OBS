@@ -38,12 +38,27 @@ public sealed class CameraClient
     public DateTimeOffset ConnectedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastTelemetryTime { get; set; } = DateTimeOffset.UnixEpoch;
     internal DateTimeOffset ReservedUntil { get; set; }
+
+    /// <summary>Transport vidéo convenu à la connexion : « h264 » (flux continu) ou « jpeg » (une image par message).</summary>
+    public string VideoTransport { get; set; } = "jpeg";
+
+    /// <summary>Le téléphone a annoncé la capacité « h264 » à la connexion.</summary>
+    public bool AnnouncedH264 { get; internal set; }
+
+    internal ICameraVideoDecoder? Decoder { get; set; }
+    internal bool DecoderFailed { get; set; }
+    internal long LastKeyFrameRequestAt { get; set; } = long.MinValue;
 }
 
 /// <summary>
-/// Écoute LAN déjà utilisée par EECC Caméra : TCP + WebSocket, images JPEG binaires,
-/// télémétrie, tally et commandes. Les téléphones sont limités à 15. Les caméras physiques
-/// sont un catalogue séparé et ne prennent pas ces places.
+/// Écoute LAN déjà utilisée par EECC Caméra : TCP + WebSocket, vidéo binaire, télémétrie,
+/// tally et commandes. Les téléphones sont limités à 15. Les caméras physiques sont un
+/// catalogue séparé et ne prennent pas ces places.
+/// <para>
+/// Vidéo : un téléphone qui annonce « h264 » envoie un flux H.264 continu (<see cref="CameraVideoPacket"/>),
+/// décodé ici par un ffmpeg par téléphone en images JPEG. Sans ffmpeg, ou sur un ancien téléphone,
+/// chaque message binaire reste une image JPEG. Dans les deux cas, la suite de la régie reçoit des JPEG.
+/// </para>
 /// </summary>
 public sealed class CameraServer : IDisposable
 {
@@ -78,6 +93,35 @@ public sealed class CameraServer : IDisposable
 
     public byte[]? LatestCameraFrameBytes { get; private set; }
     public byte[]? ActiveProgramFrameBytes { get; set; }
+
+    private Func<string, CameraVideoDecoderCallbacks, ICameraVideoDecoder>? _videoDecoderFactory;
+    private bool _videoDecoderFactoryResolved;
+
+    /// <summary>
+    /// Fabrique des décodeurs H.264 (un par téléphone). Par défaut : ffmpeg livré avec la régie ;
+    /// <c>null</c> si ffmpeg est introuvable, et les téléphones restent alors en JPEG.
+    /// </summary>
+    public Func<string, CameraVideoDecoderCallbacks, ICameraVideoDecoder>? VideoDecoderFactory
+    {
+        get
+        {
+            if (!_videoDecoderFactoryResolved)
+            {
+                _videoDecoderFactory = FfmpegH264CameraDecoder.TryCreateFactory();
+                _videoDecoderFactoryResolved = true;
+            }
+
+            return _videoDecoderFactory;
+        }
+        set
+        {
+            _videoDecoderFactory = value;
+            _videoDecoderFactoryResolved = true;
+        }
+    }
+
+    /// <summary>Intervalle minimal entre deux demandes d'image clé au même téléphone.</summary>
+    public TimeSpan KeyFrameRequestInterval { get; set; } = TimeSpan.FromSeconds(1);
 
     /// <summary>Incruste textes et images sur l'image servie aux téléphones.</summary>
     public Func<byte[], byte[]?>? DecorateOnAirFrame { get; set; }
@@ -298,12 +342,22 @@ public sealed class CameraServer : IDisposable
     public void Stop()
     {
         List<WebSocket> sockets;
+        List<ICameraVideoDecoder> decoders;
         lock (_gate)
         {
             sockets = _connected.Values.Select(client => client.Socket).Where(socket => socket != null).ToList();
+            decoders = _connected.Values.Concat(_reserved.Values)
+                .Select(DetachDecoder)
+                .OfType<ICameraVideoDecoder>()
+                .ToList();
             _connected.Clear();
             _reserved.Clear();
             _tickets.Clear();
+        }
+
+        foreach (var decoder in decoders)
+        {
+            try { decoder.Dispose(); } catch { /* processus déjà arrêté */ }
         }
 
         foreach (var socket in sockets)
@@ -614,14 +668,15 @@ public sealed class CameraServer : IDisposable
                     var frame = message.ToArray();
                     if (frame.Length == 0)
                         continue;
-                    lock (_gate)
+                    if (CameraVideoPacket.HasSignature(frame))
                     {
-                        _cameraFrames[client.StreamName] = frame;
-                        LatestCameraFrameBytes = frame;
-                        TotalFramesReceived++;
+                        // Flux H.264 continu ; une version de format inconnue est ignorée, jamais prise pour un JPEG.
+                        if (CameraVideoPacket.TryParse(frame, out var packet))
+                            HandleVideoPacket(client, socket, packet);
+                        continue;
                     }
 
-                    OnCameraFrameReceived?.Invoke(client.StreamName, frame);
+                    AcceptCameraFrame(client, socket, frame);
                     continue;
                 }
 
@@ -834,6 +889,13 @@ public sealed class CameraServer : IDisposable
         client.DisplayName = TrimLabel(ReadString(root, "display_name"), $"Téléphone {client.SlotNumber}");
         client.ConnectedAt = Clock();
         client.ReservedUntil = DateTimeOffset.MinValue;
+
+        // Vidéo : flux H.264 continu si le téléphone sait le produire et si la régie peut le décoder.
+        client.AnnouncedH264 = ReadStringArray(root, "video_codecs")
+            .Any(codec => codec.Equals("h264", StringComparison.OrdinalIgnoreCase));
+        client.DecoderFailed = false;
+        client.LastKeyFrameRequestAt = long.MinValue;
+        client.VideoTransport = client.AnnouncedH264 && VideoDecoderFactory != null ? "h264" : "jpeg";
     }
 
     private static string AckJson(CameraClient client)
@@ -849,7 +911,139 @@ public sealed class CameraServer : IDisposable
             ["max_phones"] = MaxPhoneConnections,
             ["studio_name"] = client.StudioLabel,
             ["tally"] = "standby",
+            ["video_transport"] = client.VideoTransport,
         });
+    }
+
+    /// <summary>Range une image JPEG (reçue telle quelle ou décodée du flux H.264) pour la suite de la régie.</summary>
+    private void AcceptCameraFrame(CameraClient client, WebSocket socket, byte[] frame)
+    {
+        lock (_gate)
+        {
+            // Image en retard d'une session terminée ou remplacée : ignorée.
+            if (!ReferenceEquals(client.Socket, socket)
+                || !_connected.TryGetValue(client.StreamName, out var current)
+                || !ReferenceEquals(current, client))
+            {
+                return;
+            }
+
+            _cameraFrames[client.StreamName] = frame;
+            LatestCameraFrameBytes = frame;
+            TotalFramesReceived++;
+        }
+
+        OnCameraFrameReceived?.Invoke(client.StreamName, frame);
+    }
+
+    private void HandleVideoPacket(CameraClient client, WebSocket socket, CameraVideoPacket packet)
+    {
+        ICameraVideoDecoder? decoder;
+        var mustFallBack = false;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(client.Socket, socket))
+                return;
+            decoder = client.Decoder;
+            if (decoder == null && !client.DecoderFailed)
+            {
+                var factory = VideoDecoderFactory;
+                if (factory == null)
+                {
+                    client.DecoderFailed = true;
+                    mustFallBack = true;
+                }
+                else
+                {
+                    try
+                    {
+                        decoder = factory(client.StreamName, new CameraVideoDecoderCallbacks(
+                            onJpeg: jpeg => AcceptCameraFrame(client, socket, jpeg),
+                            onKeyFrameNeeded: () => _ = RequestKeyFrameAsync(client, socket),
+                            onFailed: reason => _ = Task.Run(() => FallBackToJpegAsync(client, socket, reason))));
+                        client.Decoder = decoder;
+                    }
+                    catch
+                    {
+                        decoder = null;
+                        client.DecoderFailed = true;
+                        mustFallBack = true;
+                    }
+                }
+            }
+        }
+
+        if (mustFallBack)
+        {
+            _ = FallBackToJpegAsync(client, socket, "Le décodeur vidéo (ffmpeg) est introuvable sur ce PC.");
+            return;
+        }
+
+        decoder?.Push(packet);
+    }
+
+    /// <summary>Demande une image clé au téléphone, au plus une fois par <see cref="KeyFrameRequestInterval"/>.</summary>
+    private async Task RequestKeyFrameAsync(CameraClient client, WebSocket socket)
+    {
+        lock (_gate)
+        {
+            if (!ReferenceEquals(client.Socket, socket))
+                return;
+            var now = Environment.TickCount64;
+            if (client.LastKeyFrameRequestAt != long.MinValue
+                && now - client.LastKeyFrameRequestAt < (long)KeyFrameRequestInterval.TotalMilliseconds)
+            {
+                return;
+            }
+
+            client.LastKeyFrameRequestAt = now;
+        }
+
+        try
+        {
+            await SendTextAsync(socket, client.SendLock, "{\"type\":\"key_frame_request\"}", CancellationToken.None);
+        }
+        catch
+        {
+            /* le téléphone a coupé */
+        }
+    }
+
+    /// <summary>Le flux H.264 ne peut pas être décodé : le téléphone repasse en images JPEG.</summary>
+    private async Task FallBackToJpegAsync(CameraClient client, WebSocket socket, string reason)
+    {
+        ICameraVideoDecoder? decoder;
+        lock (_gate)
+        {
+            if (!ReferenceEquals(client.Socket, socket))
+                return;
+            client.DecoderFailed = true;
+            client.VideoTransport = "jpeg";
+            decoder = DetachDecoder(client);
+        }
+
+        try { decoder?.Dispose(); } catch { /* déjà arrêté */ }
+        var json = JsonSerializer.Serialize(new Dictionary<string, string>
+        {
+            ["type"] = "video_transport",
+            ["transport"] = "jpeg",
+            ["message"] = reason,
+        });
+        try
+        {
+            await SendTextAsync(socket, client.SendLock, json, CancellationToken.None);
+        }
+        catch
+        {
+            /* le téléphone a coupé */
+        }
+    }
+
+    private static ICameraVideoDecoder? DetachDecoder(CameraClient client)
+    {
+        var decoder = client.Decoder;
+        client.Decoder = null;
+        return decoder;
     }
 
     private static string RejectJson(string code, string message)
@@ -894,10 +1088,13 @@ public sealed class CameraServer : IDisposable
     private void ReleasePhone(CameraClient client, WebSocket socket, bool keepReservation)
     {
         var removed = false;
+        ICameraVideoDecoder? decoder;
         lock (_gate)
         {
             if (!ReferenceEquals(client.Socket, socket))
                 return;
+            // Le décodeur suit la connexion : une reconnexion repart d'une image clé avec un ffmpeg neuf.
+            decoder = DetachDecoder(client);
             if (_connected.TryGetValue(client.StreamName, out var current) && ReferenceEquals(current, client))
             {
                 _connected.Remove(client.StreamName);
@@ -915,6 +1112,7 @@ public sealed class CameraServer : IDisposable
             }
         }
 
+        try { decoder?.Dispose(); } catch { /* processus déjà arrêté */ }
         if (removed)
             OnCameraDisconnected?.Invoke(client.StreamName);
     }
@@ -1008,6 +1206,7 @@ public sealed class CameraServer : IDisposable
                     ["fps"] = phone.Fps > 0 ? phone.Fps : null,
                     ["bitrate_kbps"] = phone.BitrateKbps > 0 ? phone.BitrateKbps : null,
                     ["tally"] = phone.CurrentTally.ToString().ToLowerInvariant(),
+                    ["video_transport"] = phone.VideoTransport,
                     ["has_frame"] = GetCameraFrame(phone.StreamName) != null,
                 });
             }
@@ -1194,6 +1393,20 @@ public sealed class CameraServer : IDisposable
         if (!element.TryGetProperty(name, out var property))
             return null;
         return property.ValueKind == JsonValueKind.String ? property.GetString() : null;
+    }
+
+    private static IReadOnlyList<string> ReadStringArray(JsonElement element, string name)
+    {
+        if (!element.TryGetProperty(name, out var property) || property.ValueKind != JsonValueKind.Array)
+            return Array.Empty<string>();
+        var values = new List<string>();
+        foreach (var item in property.EnumerateArray())
+        {
+            if (item.ValueKind == JsonValueKind.String && item.GetString() is { Length: > 0 } text)
+                values.Add(text);
+        }
+
+        return values;
     }
 
     private static bool ReadBool(JsonElement element, string name)

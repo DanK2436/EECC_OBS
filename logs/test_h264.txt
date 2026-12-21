@@ -1,0 +1,26 @@
+  Determining projects to restore...
+  Restored D:\a\EECC_OBS\EECC_OBS\apps\studio_native\src\EeccStudio.Core\EeccStudio.Core.csproj (in 263 ms).
+  Restored D:\a\EECC_OBS\EECC_OBS\apps\studio_native\src\EeccStudio.Broadcast\EeccStudio.Broadcast.csproj (in 263 ms).
+  1 of 3 projects are up-to-date for restore.
+  EeccStudio.Broadcast -> D:\a\EECC_OBS\EECC_OBS\apps\studio_native\src\EeccStudio.Broadcast\bin\Release\net8.0\EeccStudio.Broadcast.dll
+  EeccStudio.Core -> D:\a\EECC_OBS\EECC_OBS\apps\studio_native\src\EeccStudio.Core\bin\Release\net8.0\EeccStudio.Core.dll
+  EeccStudio.Core.Tests -> D:\a\EECC_OBS\EECC_OBS\apps\studio_native\tests\EeccStudio.Core.Tests\bin\Release\net8.0\EeccStudio.Core.Tests.dll
+Test run for D:\a\EECC_OBS\EECC_OBS\apps\studio_native\tests\EeccStudio.Core.Tests\bin\Release\net8.0\EeccStudio.Core.Tests.dll (.NETCoreApp,Version=v8.0)
+A total of 1 test files matched the specified pattern.
+D:\a\EECC_OBS\EECC_OBS\apps\studio_native\tests\EeccStudio.Core.Tests\bin\Release\net8.0\EeccStudio.Core.Tests.dll
+[xUnit.net 00:00:00.00] xUnit.net VSTest Adapter v2.8.2+699d445a1a (64-bit .NET 8.0.34)
+[xUnit.net 00:00:00.10]   Discovering: EeccStudio.Core.Tests
+[xUnit.net 00:00:00.18]   Discovered:  EeccStudio.Core.Tests
+[xUnit.net 00:00:00.18]   Starting:    EeccStudio.Core.Tests
+[xUnit.net 00:00:22.00]   Finished:    EeccStudio.Core.Tests
+  Passed EeccStudio.Core.Tests.FfmpegH264DecoderTests.RealFfmpeg_TurnsPhonePacketsIntoJpegFrames [21 s]
+  Standard Output Messages:
+ ffmpeg : D:\a\EECC_OBS\EECC_OBS\apps\studio_native\third_party\ffmpeg\ffmpeg.exe
+ 120 images JPEG pour 150 images H.264 ; première image après 1284 ms ; 0 demande(s) d'image clé.
+
+
+
+Test Run Successful.
+Total tests: 1
+     Passed: 1
+ Total time: 22.5620 Seconds

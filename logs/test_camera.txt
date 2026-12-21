@@ -1,0 +1,33 @@
+00:00 +0: loading /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart
+00:00 +0: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart: le téléphone annonce h264, suit le choix de la régie et ses demandes
+00:00 +1: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart: une régie ancienne, qui ne parle pas de vidéo, garde le JPEG
+00:00 +2: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart: le son du micro part seulement si la régie l'accepte
+00:00 +3: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart: le son du micro part seulement si la régie l'accepte
+00:00 +4: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/h264_transport_test.dart: un téléphone sans encodeur H.264 reste en JPEG même si la régie le propose
+00:01 +5: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: VideoPacket en-tête de 12 octets, horodatage gros-boutiste, aller-retour
+00:01 +6: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: VideoPacket vecteur commun avec la régie
+00:01 +7: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: VideoPacket un JPEG ou un message abîmé n'est pas un paquet vidéo
+00:01 +8: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: VideoPacket un horodatage négatif est ramené à zéro
+00:01 +9: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: AnnexB types des unités NAL avec codes de début de 3 et 4 octets
+00:01 +10: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: H264PacketAssembler les paramètres sont envoyés puis replacés devant chaque image clé
+00:01 +11: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: H264PacketAssembler une image clé qui porte déjà ses paramètres n'est pas doublée
+00:01 +12: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: H264PacketAssembler sans paramètres connus, l'image clé part telle quelle ; un code inconnu est écarté
+00:01 +13: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: AudioPayload paquet son : 48 kHz mono, même en-tête que la vidéo
+00:01 +14: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: AudioPayload un contenu son incohérent est refusé
+00:01 +15: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: AudioPayload l'assembleur vidéo n'émet jamais de paquet son
+00:01 +16: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: H264Settings débit entre 4 et 8 Mbit/s selon la définition
+00:01 +17: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: FramePacer 30 i/s demandées sur une caméra à 30 i/s : aucune image perdue
+00:01 +18: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: FramePacer 25 i/s demandées : environ 25 images par seconde, pas 15
+00:01 +19: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: FramePacer 15 i/s demandées : une image sur deux
+00:01 +20: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/video_packet_test.dart: FramePacer après une pause, pas de rafale de rattrapage
+00:03 +21: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: cold service has no session and is not connected
+00:03 +22: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: home opens disconnected without a studio session
+00:04 +23: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: home opens disconnected without a studio session
+00:04 +24: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: home opens disconnected without a studio session
+00:04 +25: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: home opens disconnected without a studio session
+00:04 +26: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: home opens disconnected without a studio session
+00:04 +27: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: handshake_ack with a session becomes connected
+00:04 +28: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: refusal, missing session and absent server stay disconnected
+00:04 +29: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_link_state_test.dart: socket drop is reconnecting, then a new ack is connected again
+00:05 +30: /home/runner/work/EECC_OBS/EECC_OBS/apps/camera_mobile/test/studio_qr_cross_test.dart: le QR émis par Studio est lu par Caméra puis validé par le serveur
+00:14 +31: All tests passed!

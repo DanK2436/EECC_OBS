@@ -27,4 +27,24 @@
             android:name="flutterEmbedding"
             android:value="2" />
     </application>
+    <!-- Android 11+ : sans ces déclarations, l'application ne « voit » ni le navigateur,
+         ni YouTube / Facebook / TikTok, ni le moteur de synthèse vocale.
+         Les replays, la page de paiement par carte et la lecture de la Bible en dépendent. -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="https"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW"/>
+            <data android:scheme="http"/>
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.TTS_SERVICE"/>
+        </intent>
+        <package android:name="com.google.android.youtube"/>
+        <package android:name="com.facebook.katana"/>
+        <package android:name="com.zhiliaoapp.musically"/>
+        <package android:name="com.ss.android.ugc.trill"/>
+    </queries>
 </manifest>

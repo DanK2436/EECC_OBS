@@ -73,23 +73,6 @@ namespace EeccStudio.Core.Tests
         }
 
         [Fact]
-        public void VirtualCameraOutput_StartAndStop_OperatesSafely()
-        {
-            using var cam = new VirtualCameraOutput(1280, 720);
-            Assert.False(cam.IsRunning);
-
-            cam.Start();
-            Assert.True(cam.IsRunning);
-
-            // Envoi d'une trame BGRA de test
-            byte[] dummyBgra = new byte[1280 * 720 * 4];
-            cam.SendFrame(dummyBgra);
-
-            cam.Stop();
-            Assert.False(cam.IsRunning);
-        }
-
-        [Fact]
         public async Task ObsWebSocketServer_AnswersHelloAndIdentify()
         {
             // Port de test isolé

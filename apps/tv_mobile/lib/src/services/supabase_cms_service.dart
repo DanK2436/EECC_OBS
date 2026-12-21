@@ -358,6 +358,12 @@ class SupabaseCmsService {
           table: 'photo_albums',
           callback: (payload) => onDataChanged(),
         )
+        .onPostgresChanges(
+          event: PostgresChangeEvent.all,
+          schema: 'public',
+          table: 'platform_replays',
+          callback: (payload) => onDataChanged(),
+        )
         .subscribe();
 
     return channel;

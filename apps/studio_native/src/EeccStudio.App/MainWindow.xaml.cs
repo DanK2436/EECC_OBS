@@ -31,7 +31,6 @@ namespace EeccStudio
         private GpuCompositor? _gpuCompositor;
         private MasterRecorder? _masterRecorder;
         private ReplayBuffer? _replayBuffer;
-        private VirtualCameraOutput? _virtualCamera;
         private AdaptiveBitrateController? _abrController;
         private ObsWebSocketServer? _obsWebSocketServer;
         private OfflineSyncQueue? _offlineSyncQueue;
@@ -86,7 +85,6 @@ namespace EeccStudio
             _masterRecorder = new MasterRecorder();
             _replayBuffer = new ReplayBuffer(capacitySeconds: 30, expectedFps: 30);
             _replayBuffer.Start();
-            _virtualCamera = new VirtualCameraOutput();
             _abrController = new AdaptiveBitrateController();
 
             _obsWebSocketServer = new ObsWebSocketServer(port: 4455);
@@ -1386,6 +1384,8 @@ namespace EeccStudio
                 WindowStyle = WindowStyle.SingleBorderWindow; // Garder menu + Réduire/Agrandir/Fermer visibles
                 WindowState = WindowState.Maximized;
             }
+            // La coche du menu suit l'état réel de la fenêtre (aussi via F11).
+            MenuFullscreenToggle.IsChecked = WindowState == WindowState.Maximized;
         }
 
         private void MenuResetUi_Click(object sender, RoutedEventArgs e)
@@ -1441,18 +1441,8 @@ namespace EeccStudio
 
         private void MenuTools_EeccTvSync_Click(object sender, RoutedEventArgs e)
         {
-            MenuCmsManager_Click(sender, e);
-        }
-
-        private void MenuPostProd_Click(object sender, RoutedEventArgs e)
-        {
-            MessageBox.Show(
-                "Module de Postproduction Culte EECC\n\n" +
-                "Exportation automatique de la prédication en Podcast audio (.mp3 192kbps)\n" +
-                "Génération du résumé de culte et publication automatique vers Supabase Cloud.",
-                "Postproduction Culte",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
+            var window = new ReplayLinksWindow(_cameraServer.ProgramTitle, _cameraServer.Speaker) { Owner = this };
+            window.Show();
         }
 
         private void MenuLicense_Click(object sender, RoutedEventArgs e)
@@ -1483,13 +1473,14 @@ namespace EeccStudio
         protected override void OnClosed(EventArgs e)
         {
             _clockTimer.Stop();
+            // Régie fermée = direct terminé dans EECC TV (sinon les fidèles voient un écran noir).
+            EeccTvCatalog.EndLiveOnExit(TimeSpan.FromSeconds(4));
             _webRtcSessionManager?.Dispose();
             _physicalCameraCapture?.Dispose();
             _screenCaptureEngine?.Dispose();
             _mediaVideoSource?.Dispose();
             _masterRecorder?.Dispose();
             _replayBuffer?.Dispose();
-            _virtualCamera?.Dispose();
             _obsWebSocketServer?.Dispose();
             _offlineSyncQueue?.Dispose();
             _cameraServer.Stop();
@@ -1739,15 +1730,13 @@ namespace EeccStudio
             var encoder = HardwareEncoderDetector.Detect();
 
             MessageBox.Show(
-                $"MOTEUR DE COMPOSITION GPU DIRECT3D 11 / EECC STUDIO\n\n" +
-                $"• Résolution Canevas : {budget.Width}x{budget.Height} @ {budget.TargetFps} FPS\n" +
-                $"• Bande passante brute : {budget.RawBandwidthGbps} Gbps (Non compressé)\n" +
-                $"• Budget VRAM estimé : {budget.EstimatedVramMb} Mo (Triple-buffering + calques)\n" +
-                $"• Débit d'encodage recommandé : {budget.RecommendedEncodingBitrate}\n" +
-                $"• Encodeur actif détecté : {encoder.Description} ({encoder.H264EncoderName})\n" +
-                $"• Matériel recommandé : {budget.RecommendedHardware}\n\n" +
-                $"Compatible 1080p, 1440p, 4K, 8K et 16K Ultra-HD.",
-                "Canevas Vidéo & Budget GPU",
+                $"Définition de l'image de la régie\n\n" +
+                $"• Image : {budget.Width} × {budget.Height} à {budget.TargetFps} images/s\n" +
+                $"• Débit d'encodage conseillé : {budget.RecommendedEncodingBitrate}\n" +
+                $"• Encodeur vidéo utilisé : {encoder.Description} ({encoder.H264EncoderName})\n" +
+                $"• Matériel conseillé : {budget.RecommendedHardware}\n\n" +
+                "Le direct EECC TV est publié en 1080p (ou 720p sur une connexion faible).",
+                "Définition vidéo et carte graphique",
                 MessageBoxButton.OK,
                 MessageBoxImage.Information);
         }
@@ -1781,22 +1770,6 @@ namespace EeccStudio
             else
             {
                 MessageBox.Show("Le Replay Buffer est en cours de remplissage en mémoire (aucune trame disponible).", "Replay Buffer", MessageBoxButton.OK, MessageBoxImage.Warning);
-            }
-        }
-
-        private void MenuVirtualCamera_Click(object sender, RoutedEventArgs e)
-        {
-            if (_virtualCamera == null) return;
-
-            if (!_virtualCamera.IsRunning)
-            {
-                _virtualCamera.Start();
-                MessageBox.Show("Sortie Caméra Virtuelle ACTIVÉE !\n\nDisponible dans Zoom, Microsoft Teams et Google Meet sous le nom :\n'EECC Studio Virtual Camera'", "Caméra Virtuelle", MessageBoxButton.OK, MessageBoxImage.Information);
-            }
-            else
-            {
-                _virtualCamera.Stop();
-                MessageBox.Show("Sortie Caméra Virtuelle DÉSACTIVÉE.", "Caméra Virtuelle", MessageBoxButton.OK, MessageBoxImage.Information);
             }
         }
 
@@ -1959,6 +1932,29 @@ namespace EeccStudio
         {
             if (Keyboard.FocusedElement is TextBox)
                 return;
+            // F10 arrive comme touche « système » : on lit la vraie touche.
+            var key = e.Key == Key.System ? e.SystemKey : e.Key;
+            var mods = Keyboard.Modifiers;
+            Action? shortcut = (mods, key) switch
+            {
+                (ModifierKeys.None, Key.F10) => () => BtnStudioMode_Click(sender, e),
+                (ModifierKeys.None, Key.F11) => () => MenuFullscreen_Click(sender, e),
+                (ModifierKeys.Control | ModifierKeys.Shift, Key.S) => () => BtnSettings_Click(sender, e),
+                (ModifierKeys.Control | ModifierKeys.Shift, Key.M) => () => MenuCmsManager_Click(sender, e),
+                (ModifierKeys.Control, Key.E) => () => MenuSourceProperties_Click(sender, e),
+                (ModifierKeys.Control, Key.R) => () => MenuEditTransform_Reset_Click(sender, e),
+                (ModifierKeys.Control, Key.F) => () => MenuEditTransform_Fit_Click(sender, e),
+                (ModifierKeys.Control, Key.D) => () => MenuEditTransform_Center_Click(sender, e),
+                (ModifierKeys.Control, Key.Up) => () => BtnMoveSourceUp_Click(sender, e),
+                (ModifierKeys.Control, Key.Down) => () => BtnMoveSourceDown_Click(sender, e),
+                _ => null,
+            };
+            if (shortcut != null)
+            {
+                shortcut();
+                e.Handled = true;
+                return;
+            }
             if (Keyboard.Modifiers == ModifierKeys.Control && e.Key == Key.Z)
             {
                 MenuUndo_Click(sender, e);
@@ -2100,21 +2096,6 @@ namespace EeccStudio
             }
             ReplaceScenes(loaded);
             PersistCollection();
-        }
-
-        private void MenuTools_AutoConfig_Click(object sender, RoutedEventArgs e)
-        {
-            TxtTransitionDuration.Text = "300 ms";
-            TxtCenterTransitionDuration.Text = "300 ms";
-            TxtFadeButton.Text = "Fondu (300 ms)";
-            var width = _gpuCompositor?.CanvasWidth ?? 1920;
-            var height = _gpuCompositor?.CanvasHeight ?? 1080;
-            var fps = _gpuCompositor?.CanvasFps ?? 60;
-            MessageBox.Show(
-                $"Canevas conservé : {width}×{height} à {fps} images/s.\nDurée de transition : 300 ms.\nConnexion caméras mobiles gérée via le routeur et maintenue dans Supabase.",
-                "Configuration automatique",
-                MessageBoxButton.OK,
-                MessageBoxImage.Information);
         }
 
         private async void MenuTools_EeccCamTorch_Click(object sender, RoutedEventArgs e)

@@ -1,7 +1,6 @@
 import 'package:flutter/material.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../constants/colors.dart';
 import '../../constants/typography.dart';
 import '../../models/podcast_model.dart';
@@ -9,6 +8,7 @@ import '../../services/content_engagement_service.dart';
 import '../../services/supabase_cms_service.dart';
 import '../../services/supabase_service.dart';
 import '../shared/content_engagement_panel.dart';
+import '../shared/open_link.dart';
 import 'gallery_panels.dart';
 
 class MediaLibraryScreen extends StatefulWidget {
@@ -120,12 +120,7 @@ class _MediaLibraryScreenState extends State<MediaLibraryScreen> {
     }
   }
 
-  Future<void> _openUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
+  Future<void> _openUrl(String url) => openLink(context, url);
 
   @override
   Widget build(BuildContext context) {

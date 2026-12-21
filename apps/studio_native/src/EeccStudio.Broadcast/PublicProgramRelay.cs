@@ -40,6 +40,23 @@ public sealed class PublicProgramRelay
 
     public string? Detail { get; private set; }
 
+    private long _lastPlaylistUploadTicks;
+
+    /// <summary>
+    /// Vrai si l'encodeur tourne et qu'une playlist à jour est partie dans les 20 dernières secondes.
+    /// Sert au battement de cœur : sans images neuves, EECC TV ne doit plus annoncer le direct.
+    /// </summary>
+    public bool IsHealthy
+    {
+        get
+        {
+            bool running;
+            lock (_gate) running = _ffmpeg is { HasExited: false };
+            var last = Interlocked.Read(ref _lastPlaylistUploadTicks);
+            return running && last > 0 && DateTime.UtcNow.Ticks - last < TimeSpan.FromSeconds(20).Ticks;
+        }
+    }
+
     /// <summary>PCM 16 bits stéréo 44,1 kHz produit par le mélangeur de la régie.</summary>
     public Func<int, byte[]>? RenderAudio { get; set; }
 
@@ -100,15 +117,17 @@ public sealed class PublicProgramRelay
     {
         _uploads?.Cancel();
         StopEncoder();
-        // Nettoie les segments restés dans Supabase (la playlist reste, sans nouveaux segments).
+        _playlistPublished = false;
+        Interlocked.Exchange(ref _lastPlaylistUploadTicks, 0);
+        // Nettoie les segments ET la playlist restés dans Supabase : une vieille playlist
+        // qui cite des segments supprimés donnait un écran noir au prochain lancement.
         string[] leftovers;
         lock (_remoteSegments)
         {
-            leftovers = _remoteSegments.ToArray();
+            leftovers = _remoteSegments.Append(PlaylistName).ToArray();
             _remoteSegments.Clear();
         }
-        if (leftovers.Length > 0)
-            _ = DeleteRemote(leftovers, CancellationToken.None);
+        _ = DeleteRemote(leftovers, CancellationToken.None);
     }
 
     private void StopEncoder()
@@ -301,6 +320,7 @@ public sealed class PublicProgramRelay
                         {
                             lastPlaylist = text;
                             _playlistPublished = true;
+                            Interlocked.Exchange(ref _lastPlaylistUploadTicks, DateTime.UtcNow.Ticks);
                         }
                     }
 

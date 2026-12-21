@@ -127,7 +127,7 @@
                         <MenuItem x:Name="MenuLockUiToggle" Header="Verrouiller l'interface utilisateur" IsCheckable="True" Click="MenuLockUi_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <MenuItem x:Name="MenuStatusBarToggle" Header="Afficher la barre d'état" IsCheckable="True" IsChecked="True" Click="MenuToggleStatusBar_Click"/>
-                        <MenuItem Header="Afficher les statistiques" Click="MenuLanStatus_Click"/>
+                        <MenuItem Header="État du réseau et du direct…" Click="MenuLanStatus_Click"/>
                     </MenuItem>
 
                     <!-- 4. MENU DOCKS (OBS STUDIO + EECC SPÉCIFICATIONS) -->
@@ -140,10 +140,6 @@
                         <MenuItem x:Name="MenuDockMixer" Header="Mélangeur audio" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Mixer"/>
                         <MenuItem x:Name="MenuDockTransitions" Header="Transitions de scène" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Transitions"/>
                         <MenuItem x:Name="MenuDockCommands" Header="Commandes" IsCheckable="True" IsChecked="True" Click="MenuToggleDock_Click" Tag="Commands"/>
-                        <Separator Background="{StaticResource ObsDockBorder}"/>
-                        <!-- Docks spécifiques Écosystème EECC -->
-                        <MenuItem Header="Téléphones caméra" IsCheckable="True" IsChecked="True" Click="BtnPairQr_Click"/>
-                        <MenuItem Header="Diffusion EECC TV" IsCheckable="True" IsChecked="True" Click="MenuTools_EeccTvMeta_Click"/>
                     </MenuItem>
 
                     <!-- 5. MENU PROFIL (OBS STUDIO) -->
@@ -174,11 +170,9 @@
                     <!-- 7. MENU OUTILS (OBS STUDIO + SPÉCIFICATIONS EECC CAMÉRA & EECC TV) -->
                     <MenuItem Header="_Outils" Style="{StaticResource ObsMenuItemStyle}">
                         <!-- Outils OBS Classiques -->
-                        <MenuItem Header="Assistant de configuration automatique..." Click="MenuTools_AutoConfig_Click"/>
                         <MenuItem Header="Définition vidéo et carte graphique…" Click="MenuCanvasGpu_Click"/>
                         <MenuItem Header="Caméras et cartes de capture HDMI/USB…" Click="MenuPhysicalDevices_Click"/>
                         <MenuItem Header="Enregistrer les 30 dernières secondes (ralenti)…" Click="MenuReplayBuffer_Click"/>
-                        <MenuItem Header="Caméra virtuelle (Zoom, Teams, Meet)…" Click="MenuVirtualCamera_Click"/>
                         <MenuItem Header="Stream Deck et Companion…" Click="MenuObsWebSocket_Click"/>
                         <MenuItem Header="Habillage à l'écran (textes et images)..." Click="MenuGraphics_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
@@ -193,8 +187,8 @@
                         <MenuItem Header="Contenus d'EECC TV (podcasts, vidéos, affiches, photos)…" Click="MenuCmsManager_Click" FontWeight="SemiBold" InputGestureText="Ctrl+Maj+M"/>
                         <MenuItem Header="Titre, orateur et thème du culte…" Click="MenuTools_EeccTvMeta_Click"/>
                         <MenuItem Header="Flux local du direct (port 8089)…" Click="MenuTools_EeccTvIngest_Click"/>
-                        <MenuItem Header="Synchroniser les replays avec EECC TV…" Click="MenuTools_EeccTvSync_Click"/>
-                        <MenuItem Header="Publier la prédication en podcast…" Click="MenuPostProd_Click"/>
+                        <MenuItem Header="Replays YouTube, Facebook, TikTok…" Click="MenuTools_EeccTvSync_Click" FontWeight="SemiBold"/>
+                        <MenuItem Header="Publier la prédication en podcast…" Click="MenuCmsManager_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
 
                         <!-- Module Trésorerie & Dons -->
@@ -203,18 +197,12 @@
 
                     <!-- 8. MENU AIDE (OBS STUDIO) -->
                     <MenuItem Header="_Aide" Style="{StaticResource ObsMenuItemStyle}">
-                        <MenuItem Header="Aide et guide d'utilisation"/>
-                        <MenuItem Header="Site officiel EECC"/>
-                        <Separator Background="{StaticResource ObsDockBorder}"/>
                         <!-- Sous-Menu Fichiers Journaux OBS -->
                         <MenuItem Header="Fichiers journaux (Logs)">
                             <MenuItem Header="Afficher les fichiers journaux" Click="MenuHelp_Logs_Click"/>
                             <MenuItem Header="Afficher le journal de la session actuelle" Click="MenuHelp_Logs_Click"/>
-                            <MenuItem Header="Transmettre le journal de streaming..."/>
                         </MenuItem>
-                        <MenuItem Header="Rapports de plantage (Crash Logs)"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
-                        <MenuItem Header="Rechercher des mises à jour..."/>
                         <MenuItem Header="Licences et crédits open source" Click="MenuLicense_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
                         <MenuItem Header="À propos d'EECC Studio…" Click="MenuAbout_Click"/>

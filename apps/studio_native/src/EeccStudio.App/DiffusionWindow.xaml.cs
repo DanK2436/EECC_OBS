@@ -181,8 +181,10 @@ public partial class DiffusionWindow : Window
                 var playback = snapshot.Destinations
                     .FirstOrDefault(item => item.Kind == DestinationKind.EeccTv)?.PlaybackUrl
                     ?? $"http://{_server.GetLocalIpAddress()}:{_server.Port}/live/stream";
-                var catalog = await EeccTvCatalog.PublishLiveAsync(playback, _server.ProgramTitle, _server.Speaker);
-                TxtStatus.Text = Format(snapshot) + "\n" + catalog;
+                var catalog = await EeccTvCatalog.TryPublishLiveAsync(playback, _server.ProgramTitle, _server.Speaker);
+                TxtStatus.Text = Format(snapshot) + "\n" + catalog.Message;
+                if (!catalog.IsLive)
+                    TxtValidation.Text = "Les plateformes externes diffusent, mais EECC TV n'affiche pas encore le direct. " + catalog.Message;
             }
             if (!snapshot.TvIsLive)
             {

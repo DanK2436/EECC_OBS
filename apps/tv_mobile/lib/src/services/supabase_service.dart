@@ -32,11 +32,7 @@ class EeccDataService {
     try {
       Map<String, dynamic>? studio;
       try {
-        studio = await _client
-            .from('studio_live')
-            .select('id, is_live, title, speaker, theme, playback_url, updated_at')
-            .eq('id', 1)
-            .maybeSingle();
+        studio = await _fetchStudioLive();
       } catch (_) {
         if (strict) rethrow;
         studio = null;
@@ -102,6 +98,37 @@ class EeccDataService {
     );
   }
 
+  /// `get_studio_live()` calcule côté serveur si la régie diffuse encore
+  /// (battement de cœur reçu dans les 45 dernières secondes). Ainsi un direct
+  /// abandonné (régie fermée, plantée, sans Internet) n'est plus annoncé.
+  /// Repli sur la table si la fonction n'existe pas encore sur la base.
+  bool _heartbeatRpcMissing = false;
+
+  Future<Map<String, dynamic>?> _fetchStudioLive() async {
+    if (!_heartbeatRpcMissing) {
+      try {
+        final rows = await _client.rpc('get_studio_live');
+        if (rows is List && rows.isNotEmpty) {
+          return Map<String, dynamic>.from(rows.first as Map);
+        }
+        if (rows is Map) return Map<String, dynamic>.from(rows);
+        return null;
+      } on PostgrestException catch (e) {
+        // PGRST202 / 42883 : fonction absente (migration pas encore appliquée).
+        if (e.code == 'PGRST202' || e.code == '42883' || e.code == '404') {
+          _heartbeatRpcMissing = true;
+        } else {
+          rethrow;
+        }
+      }
+    }
+    return await _client
+        .from('studio_live')
+        .select('id, is_live, title, speaker, theme, playback_url, updated_at')
+        .eq('id', 1)
+        .maybeSingle();
+  }
+
   ChurchEvent _mapJsonToChurchEvent(Map<String, dynamic> json) {
     String? speaker;
     String? theme;
@@ -133,7 +160,8 @@ class EeccDataService {
     try {
       final data = await _client
           .from('platform_replays')
-          .select('id, event_id, platform, external_id, url, availability_status, created_at, events(title, start_time, sermons(speaker))')
+          .select('id, event_id, platform, external_id, url, availability_status, created_at, events(title, description, start_time, sermons(speaker))')
+          .inFilter('availability_status', ['available', 'unverified'])
           .order('created_at', ascending: false);
 
       if (data is List) {
@@ -150,19 +178,25 @@ class EeccDataService {
             speaker = sermons['speaker'] as String?;
           }
 
-          final createdAt = map['created_at'] != null
-              ? DateTime.parse(map['created_at'].toString())
-              : DateTime.now();
+          // La régie range l'orateur dans la description de l'événement.
+          final description = (event?['description'] as String?)?.trim() ?? '';
+          if ((speaker == null || speaker.isEmpty) && description.isNotEmpty && description.length <= 120) {
+            speaker = description;
+          }
+
+          final date = DateTime.tryParse(event?['start_time']?.toString() ?? '') ??
+              DateTime.tryParse(map['created_at']?.toString() ?? '') ??
+              DateTime.now();
 
           return ReplayItem(
             id: map['id']?.toString() ?? '',
             eventId: map['event_id']?.toString() ?? '',
             title: title,
-            platform: map['platform']?.toString() ?? 'youtube',
+            platform: map['platform']?.toString() ?? 'other',
             url: map['url']?.toString() ?? '',
-            speaker: speaker ?? 'Pasteur Principal',
-            date: createdAt,
-            durationText: 'Replay officiel',
+            speaker: speaker,
+            date: date,
+            durationText: null,
           );
         }).toList();
       }

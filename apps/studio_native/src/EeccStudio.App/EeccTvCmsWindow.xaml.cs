@@ -131,13 +131,14 @@ namespace EeccStudio
                 TxtLiveState.Text = "Publication…";
                 TxtLiveState.Foreground = System.Windows.Media.Brushes.White;
                 var localPort = StudioServer?.ListeningPort > 0 ? StudioServer.ListeningPort : (StudioServer?.Port ?? 8089);
-                var message = await EeccTvCatalog.PublishLiveAsync(
+                var result = await EeccTvCatalog.TryPublishLiveAsync(
                     url,
                     TxtLiveTitle.Text.Trim(),
                     TxtLiveSpeaker.Text.Trim(),
                     localPort: localPort);
+                var message = result.Message;
                 TxtLiveResult.Text = message;
-                var ok = message.Contains("publié", StringComparison.OrdinalIgnoreCase);
+                var ok = result.IsLive;
                 TxtLiveState.Text = ok ? "En direct" : "À vérifier";
                 TxtLiveState.Foreground = ok
                     ? new System.Windows.Media.SolidColorBrush(System.Windows.Media.Color.FromRgb(0xE0, 0x32, 0x32))

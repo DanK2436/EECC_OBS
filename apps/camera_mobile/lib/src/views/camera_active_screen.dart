@@ -11,7 +11,6 @@ import '../models/session_config.dart';
 import '../pairing/studio_link_phase.dart';
 import '../services/router_supabase_sync_service.dart';
 import '../services/studio_connection_service.dart';
-import '../services/webrtc_camera_stream_service.dart';
 
 /// Écran Caméra Active d'EECC Caméra
 /// Supporte les 13 réglages colorimétriques & audio en direct sans coupure de connexion
@@ -28,7 +27,6 @@ class CameraActiveScreen extends StatefulWidget {
 class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBindingObserver {
   static const MethodChannel _device = MethodChannel('cd.eecc.camera/device');
   late StudioConnectionService _connectionService;
-  WebrtcCameraStreamService? _webrtcService;
   Timer? _supabaseSyncTimer;
 
   // États réseau et Studio
@@ -93,7 +91,6 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
     _supabaseSyncTimer?.cancel();
     _keepAwake(false);
     _stopContinuousStreaming();
-    _webrtcService?.dispose();
     _cameraController?.dispose();
     _connectionService.dispose();
     SystemChrome.setPreferredOrientations([
@@ -247,27 +244,7 @@ class _CameraActiveScreenState extends State<CameraActiveScreen> with WidgetsBin
       onStatus: (status) {
         if (mounted) setState(() => _linkMessage = status);
       },
-      onWebRtcAnswerReceived: (sdp) => _webrtcService?.handleRemoteAnswer(sdp),
-      onIceCandidateReceived: (cand, sdpMid, mline) => _webrtcService?.handleRemoteIceCandidate(cand, sdpMid, mline),
     );
-
-    _webrtcService = WebrtcCameraStreamService(
-      config: widget.config,
-      signalingService: _connectionService,
-      onMetricsUpdated: (fps, bitrate) {
-        if (mounted) {
-          setState(() {
-            _measuredFps = fps;
-            _measuredBitrate = bitrate;
-          });
-        }
-      },
-      onError: (err) {
-        debugPrint('WebRTC Notice: $err');
-      },
-    );
-    // WebRTC non utilisé : ce service n'ouvre aucune connexion réelle et
-    // remplaçait les vraies mesures par des valeurs fictives.
 
     _connectionService.setResolution(_getResolutionLabel(_currentResolution));
     _connectionService.connect();

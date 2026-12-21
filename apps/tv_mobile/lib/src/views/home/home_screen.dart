@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'package:flutter/material.dart';
 import '../../constants/colors.dart';
 import '../../constants/typography.dart';
@@ -9,7 +10,8 @@ import '../../services/supabase_cms_service.dart';
 import '../../services/supabase_service.dart';
 import '../media/published_image.dart';
 import '../donation/donation_modal.dart';
-import 'package:url_launcher/url_launcher.dart';
+import '../shared/open_link.dart';
+import '../shared/platform_logo.dart';
 
 class HomeScreen extends StatefulWidget {
   final Function(int) onNavigateTab;
@@ -31,19 +33,37 @@ class _HomeScreenState extends State<HomeScreen> {
   void Function()? _stopCaption;
   dynamic _cmsChannel;
 
+  Timer? _liveTimer;
+
   @override
   void initState() {
     super.initState();
     _loadData();
     _stopCaption = _dataService.watchLiveCaption(_applyCaption);
     _cmsChannel = _cms.subscribeToCmsChanges(_loadData);
+    // Si la régie s'arrête sans prévenir, le badge « En direct » disparaît en moins d'une minute.
+    _liveTimer = Timer.periodic(const Duration(seconds: 20), (_) => _refreshLiveState());
   }
 
   @override
   void dispose() {
+    _liveTimer?.cancel();
     _stopCaption?.call();
     _cmsChannel?.unsubscribe();
     super.dispose();
+  }
+
+  Future<void> _refreshLiveState() async {
+    try {
+      final event = await _dataService.getCurrentOrNextEvent(strict: true);
+      if (!mounted) return;
+      final current = _currentEvent;
+      if (current == null || current.status != event.status || current.liveStreamUrl != event.liveStreamUrl) {
+        setState(() => _currentEvent = event);
+      }
+    } catch (_) {
+      // Pas de réseau : on garde l'affichage actuel.
+    }
   }
 
   void _applyCaption(Map<String, dynamic> row) {
@@ -85,12 +105,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
-  Future<void> _launchExternalUrl(String url) async {
-    final uri = Uri.parse(url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    }
-  }
+  Future<void> _launchExternalUrl(String url) => openLink(context, url);
 
   @override
   Widget build(BuildContext context) {
@@ -334,27 +349,8 @@ class _HomeScreenState extends State<HomeScreen> {
     );
   }
 
-  Widget _replayRow(ReplayItem replay) {
-    final (color, label) = _platform(replay.platform);
-    final meta = [
-      label,
-      if ((replay.speaker ?? '').isNotEmpty) replay.speaker!,
-      if ((replay.durationText ?? '').isNotEmpty) replay.durationText!,
-    ].join(', ');
-    return ListTile(
-      contentPadding: EdgeInsets.zero,
-      onTap: () => _launchExternalUrl(replay.url),
-      leading: Container(
-        width: 44,
-        height: 44,
-        decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(10)),
-        child: const Icon(Icons.play_arrow_rounded, color: Colors.white),
-      ),
-      title: Text(replay.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-      subtitle: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis),
-      trailing: const Icon(Icons.open_in_new_rounded, size: 18, color: EeccColors.textMuted),
-    );
-  }
+  Widget _replayRow(ReplayItem replay) =>
+      ReplayTile(replay: replay, onOpen: () => _launchExternalUrl(replay.url));
 
   Widget _buildPodcastsList() {
     if (_podcasts.isEmpty) {
@@ -381,18 +377,5 @@ class _HomeScreenState extends State<HomeScreen> {
         ],
       ],
     );
-  }
-
-  (Color, String) _platform(String platform) {
-    switch (platform.toLowerCase()) {
-      case 'facebook':
-        return (const Color(0xFF1877F2), 'Facebook');
-      case 'tiktok':
-        return (Colors.black, 'TikTok');
-      case 'youtube':
-        return (const Color(0xFFFF0000), 'YouTube');
-      default:
-        return (EeccColors.primary, platform.isEmpty ? 'Replay' : platform);
-    }
   }
 }

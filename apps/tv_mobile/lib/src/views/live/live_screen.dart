@@ -3,10 +3,11 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
 import 'package:chewie/chewie.dart';
-import 'package:url_launcher/url_launcher.dart';
 import '../../constants/colors.dart';
 import '../../constants/typography.dart';
 import '../shared/live_ring.dart';
+import '../shared/open_link.dart';
+import '../shared/platform_logo.dart';
 import 'fullscreen_player.dart';
 import '../../models/event_model.dart';
 import '../../models/replay_model.dart';
@@ -329,18 +330,9 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
     }
   }
 
-  Future<void> _openPlatformReplay(ReplayItem replay) async {
-    final uri = Uri.parse(replay.url);
-    if (await canLaunchUrl(uri)) {
-      await launchUrl(uri, mode: LaunchMode.externalApplication);
-    } else if (mounted) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(
-          content: Text('Impossible d\'ouvrir le lien : ${replay.url}'),
-          backgroundColor: EeccColors.danger,
-        ),
-      );
-    }
+  Future<void> _openPlatformReplay(ReplayItem replay) {
+    _engagement.recordView('replay', replay.id, replay.title);
+    return openLink(context, replay.url);
   }
 
   @override
@@ -514,32 +506,7 @@ class _LiveScreenState extends State<LiveScreen> with SingleTickerProviderStateM
       separatorBuilder: (_, __) => const Divider(),
       itemBuilder: (context, index) {
         final replay = _replays[index];
-        final platform = replay.platform.toLowerCase();
-        final (color, label) = switch (platform) {
-          'youtube' => (const Color(0xFFFF0000), 'YouTube'),
-          'facebook' => (const Color(0xFF1877F2), 'Facebook'),
-          'tiktok' => (Colors.black, 'TikTok'),
-          _ => (EeccColors.primary, replay.platform.isEmpty ? 'Replay' : replay.platform),
-        };
-        final meta = [
-          label,
-          if ((replay.speaker ?? '').isNotEmpty) replay.speaker!,
-          if ((replay.durationText ?? '').isNotEmpty) replay.durationText!,
-        ].join(', ');
-
-        return ListTile(
-          contentPadding: EdgeInsets.zero,
-          leading: Container(
-            width: 44,
-            height: 44,
-            decoration: BoxDecoration(color: color, borderRadius: BorderRadius.circular(10)),
-            child: const Icon(Icons.play_arrow_rounded, color: Colors.white),
-          ),
-          title: Text(replay.title, maxLines: 2, overflow: TextOverflow.ellipsis),
-          subtitle: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis),
-          trailing: const Icon(Icons.open_in_new_rounded, size: 18, color: EeccColors.textMuted),
-          onTap: () => _openPlatformReplay(replay),
-        );
+        return ReplayTile(replay: replay, onOpen: () => _openPlatformReplay(replay));
       },
     );
   }

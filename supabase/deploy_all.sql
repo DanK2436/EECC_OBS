@@ -2357,6 +2357,11 @@ $$;
 revoke all on function public.studio_delete_replay(text, uuid) from public;
 grant execute on function public.studio_delete_replay(text, uuid) to anon, authenticated;
 
+-- Les ouvertures de replays comptent dans les statistiques de l'admin, comme les autres contenus.
+alter table public.content_views drop constraint if exists content_views_content_type_check;
+alter table public.content_views add constraint content_views_content_type_check
+    check (content_type in ('live', 'podcast', 'audio_summary', 'sermon_text', 'short_video', 'replay'));
+
 -- EECC TV rafraîchit la liste des replays dès qu'un lien est ajouté ou retiré.
 do $$
 begin

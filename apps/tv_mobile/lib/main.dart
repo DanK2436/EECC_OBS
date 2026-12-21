@@ -5,6 +5,7 @@ import 'src/constants/colors.dart';
 import 'src/constants/config.dart';
 import 'src/constants/typography.dart';
 import 'src/services/auth_service.dart';
+import 'src/services/live_watch_service.dart';
 import 'src/views/auth/auth_screen.dart';
 import 'src/views/main_navigation_shell.dart';
 
@@ -19,6 +20,10 @@ void main() async {
   } catch (e) {
     debugPrint('Supabase offline mode: $e');
   }
+
+  // Veille des directs : savoir si l'application a été ouverte par un appui
+  // sur une notification du direct (le service lui-même tourne côté Android).
+  await LiveWatchService.instance.initialize();
 
   SystemChrome.setSystemUIOverlayStyle(
     const SystemUiOverlayStyle(

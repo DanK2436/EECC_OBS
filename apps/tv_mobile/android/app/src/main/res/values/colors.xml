@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Bleu EECC (EeccColors.primary) : couleur de la petite icône des notifications. -->
+    <color name="eecc_notification">#FF1E3A8A</color>
+</resources>

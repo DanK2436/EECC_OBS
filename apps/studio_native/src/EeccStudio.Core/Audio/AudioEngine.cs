@@ -198,7 +198,11 @@ namespace EeccStudio.Core.Audio
             _mix.Submit(channelId, processed);
         }
 
-        /// <summary>Lit le bus master pour une destination. Le résultat suit les échantillons réellement soumis.</summary>
+        /// <summary>
+        /// Lit le bus master pour une destination (une sortie = un fil). Le mélange avance au rythme réel,
+        /// une seule fois pour toutes les sorties : chacune reçoit tout le son. Une sortie en avance sur
+        /// l'horloge attend le son qui lui manque (au plus sa durée) tant qu'une piste reçoit du son.
+        /// </summary>
         public byte[] RenderMaster(int frames)
         {
             var bytes = _mix.Render(frames);

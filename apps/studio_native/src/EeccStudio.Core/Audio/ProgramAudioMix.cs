@@ -1,26 +1,58 @@
+using System.Diagnostics;
+
 namespace EeccStudio.Core.Audio;
 
 /// <summary>
 /// Bus master stéréo 16 bits. Les pistes soumises sont sommées selon leur volume et leur sourdine.
-/// Chaque lecteur (une destination) reçoit une copie : une lecture ne retire pas le son des autres.
+/// <para>
+/// Le mélange avance sur une seule horloge, au rythme réel : un appel ne mélange que le son du temps
+/// écoulé depuis le mélange précédent. Plusieurs sorties (direct EECC TV, enregistrement, YouTube…)
+/// peuvent donc lire en même temps sans vider les pistes plus vite que le temps réel.
+/// </para>
+/// <para>
+/// Chaque lecteur (un fil : chaque sortie a le sien) garde sa propre position dans l'anneau et reçoit
+/// tout le son : une lecture ne retire rien aux autres.
+/// </para>
 /// </summary>
 public sealed class ProgramAudioMix
 {
     public const int SampleRate = 44100;
     public const int Channels = 2;
 
+    /// <summary>Après une longue pause, au plus 1 s est mélangée d'un coup : le reste du temps est sauté.</summary>
+    private const int MaxCatchUpFrames = SampleRate;
+
+    /// <summary>Une piste qui a reçu du son il y a moins de 250 ms est « en cours » : un lecteur en avance l'attend.</summary>
+    private static readonly long LiveWindowTicks = Stopwatch.Frequency / 4;
+
+    /// <summary>Un lecteur qui n'a rien lu depuis plus d'une seconde repart du son le plus récent.</summary>
+    private static readonly long StaleReaderTicks = Stopwatch.Frequency;
+
+    /// <summary>Marge d'attente d'un lecteur en avance, en plus de la durée du son qui lui manque.</summary>
+    private static readonly long WaitMarginTicks = Stopwatch.Frequency / 10;
+
     private readonly object _gate = new();
     private readonly Dictionary<string, Track> _tracks = new(StringComparer.Ordinal);
-    private readonly short[] _ring = new short[SampleRate * Channels];
+
+    // 2 s de son déjà mélangé : une sortie en retard (disque lent, pause du programme) ne perd rien.
+    private readonly short[] _ring = new short[SampleRate * Channels * 2];
     private int _ringWrite;
     private long _samplesWritten;
+
+    // Horloge du mélange : démarre à la première lecture ; le temps sauté après une longue pause est compté à part.
+    private long _clockStart = -1;
+    private long _framesSkipped;
     private readonly int _identity = Random.Shared.Next(1, int.MaxValue);
 
+    // Position de lecture du fil appelant (une sortie = un fil).
     [ThreadStatic]
     private static int _readerMix;
 
     [ThreadStatic]
     private static long _readerPos;
+
+    [ThreadStatic]
+    private static long _readerLastRead;
 
     public double MasterLevelDb { get; private set; } = -60;
 
@@ -79,6 +111,7 @@ public sealed class ProgramAudioMix
         lock (_gate)
         {
             var track = TrackFor(id);
+            track.LastSubmit = Stopwatch.GetTimestamp();
             var queue = track.Pending;
             for (var i = 0; i < interleavedStereo.Length; i++)
                 queue.Enqueue(interleavedStereo[i]);
@@ -92,48 +125,141 @@ public sealed class ProgramAudioMix
         }
     }
 
+    /// <summary>
+    /// Lit <paramref name="frames"/> images stéréo pour la sortie du fil appelant.
+    /// Le mélange rattrape d'abord l'horloge. Une sortie en avance sur l'horloge attend le son qui
+    /// lui manque tant qu'une piste reçoit du son (au plus la durée de ce son, plus une marge) :
+    /// elle est ainsi tenue au rythme réel. Si aucune piste ne reçoit de son, le manque reste en silence.
+    /// </summary>
     public byte[] Render(int frames)
     {
         if (frames < 1)
             frames = 1;
-        lock (_gate)
+        var need = frames * Channels;
+        var bytes = new byte[need * 2];
+        var copied = 0;
+        var placed = false;
+        long deadline = 0;
+        while (true)
         {
-            Commit(frames);
-            return Read(frames);
+            int missing;
+            lock (_gate)
+            {
+                var now = Stopwatch.GetTimestamp();
+                AdvanceClock(now);
+                if (!placed)
+                {
+                    PlaceReader(need, now);
+                    placed = true;
+                }
+
+                copied += Read(bytes, copied, need - copied);
+                missing = need - copied;
+                if (missing == 0 || !IsLive(now) || (deadline != 0 && now >= deadline))
+                {
+                    _readerLastRead = now;
+                    return bytes;
+                }
+
+                if (deadline == 0)
+                    deadline = now + FramesToTicks(missing / Channels) + WaitMarginTicks;
+            }
+
+            // Hors du verrou : les sources et les autres sorties continuent pendant l'attente.
+            var waitMs = (int)((missing / Channels * 1000L) / SampleRate);
+            Thread.Sleep(Math.Clamp(waitMs, 1, 20));
         }
     }
 
+    /// <summary>Mélange le son du temps écoulé depuis le dernier mélange (au plus <see cref="MaxCatchUpFrames"/>).</summary>
+    private void AdvanceClock(long now)
+    {
+        if (_clockStart < 0)
+        {
+            _clockStart = now;
+            return;
+        }
+
+        var due = TicksToFrames(now - _clockStart) - _framesSkipped - (_samplesWritten / Channels);
+        if (due <= 0)
+            return;
+        if (due > MaxCatchUpFrames)
+        {
+            _framesSkipped += due - MaxCatchUpFrames;
+            due = MaxCatchUpFrames;
+        }
+
+        Commit((int)due);
+    }
+
+    /// <summary>
+    /// Une nouvelle sortie (ou une sortie arrêtée plus d'une seconde, ou trop en retard) commence par
+    /// le son le plus récent. Les autres reprennent exactement là où elles s'étaient arrêtées.
+    /// </summary>
+    private void PlaceReader(int need, long now)
+    {
+        var fresh = _readerMix != _identity
+            || _readerPos > _samplesWritten
+            || _samplesWritten - _readerPos > _ring.Length
+            || now - _readerLastRead > StaleReaderTicks;
+        if (!fresh)
+            return;
+        _readerMix = _identity;
+        // Jamais avant le plus ancien son encore présent dans l'anneau.
+        var oldest = Math.Max(0, _samplesWritten - _ring.Length);
+        _readerPos = Math.Max(oldest, _samplesWritten - need);
+    }
+
+    /// <summary>Vrai si une piste a du son en attente ou en a reçu il y a peu.</summary>
+    private bool IsLive(long now)
+    {
+        foreach (var pair in _tracks)
+        {
+            if (pair.Key == "master")
+                continue;
+            var track = pair.Value;
+            if (track.Pending.Count > 0)
+                return true;
+            if (track.LastSubmit != 0 && now - track.LastSubmit < LiveWindowTicks)
+                return true;
+        }
+
+        return false;
+    }
+
+    /// <summary>Mélange exactement <paramref name="frames"/> images dans l'anneau (silence pour les pistes vides).</summary>
     private void Commit(int frames)
     {
         var count = frames * Channels;
-        var master = _tracks.TryGetValue("master", out var masterTrack) ? masterTrack : null;
+        Track? master = null;
+        var sources = new List<Track>(_tracks.Count);
+        foreach (var pair in _tracks)
+        {
+            if (pair.Key == "master")
+                master = pair.Value;
+            else
+                sources.Add(pair.Value);
+        }
+
         var masterVolume = master?.Volume ?? 1f;
         var masterMute = master?.Mute ?? false;
         double sumSq = 0;
-        var produced = 0;
         for (var i = 0; i < count; i++)
         {
-            var any = false;
+            var left = i % 2 == 0;
             var mixed = 0;
-            foreach (var pair in _tracks)
+            foreach (var track in sources)
             {
-                if (pair.Key == "master")
-                    continue;
-                var track = pair.Value;
                 if (track.Pending.Count == 0)
                     continue;
-                any = true;
                 var sample = track.Pending.Dequeue();
                 track.LevelSum += sample * (double)sample;
                 track.LevelCount++;
                 if (track.Mute || !track.SendToMaster)
                     continue;
-                var pan = PanGain(track.Balance, left: i % 2 == 0);
+                var pan = PanGain(track.Balance, left);
                 mixed += (int)(sample * track.Volume * pan);
             }
-
-            if (!any && produced == 0 && !HasPending())
-                break;
 
             if (masterMute)
                 mixed = 0;
@@ -144,22 +270,24 @@ public sealed class ProgramAudioMix
             if (mixed < short.MinValue)
                 mixed = short.MinValue;
             _ring[_ringWrite] = (short)mixed;
-            _ringWrite = (_ringWrite + 1) % _ring.Length;
-            _samplesWritten++;
+            if (++_ringWrite == _ring.Length)
+                _ringWrite = 0;
             sumSq += mixed * (double)mixed;
-            produced++;
         }
 
-        MasterLevelDb = produced == 0 || sumSq <= 0
+        _samplesWritten += count;
+        MasterLevelDb = sumSq <= 0
             ? -60
-            : Math.Max(-60, 20.0 * Math.Log10(Math.Sqrt(sumSq / produced) / 32768.0));
+            : Math.Max(-60, 20.0 * Math.Log10(Math.Sqrt(sumSq / count) / 32768.0));
 
+        // Une piste muette retombe de 6 dB par 100 ms de son mélangé.
+        var decayDb = 6.0 * frames / (SampleRate / 10.0);
         foreach (var pair in _tracks)
         {
             var track = pair.Value;
             if (track.LevelCount == 0)
             {
-                track.LevelDb = Math.Max(-60, track.LevelDb - 6);
+                track.LevelDb = Math.Max(-60, track.LevelDb - decayDb);
                 continue;
             }
 
@@ -181,44 +309,33 @@ public sealed class ProgramAudioMix
             : (balance >= 0 ? 1f : 1f + balance);
     }
 
-    private bool HasPending()
+    /// <summary>Copie dans <paramref name="bytes"/> le son déjà mélangé à partir de la position du lecteur.</summary>
+    private int Read(byte[] bytes, int offset, int count)
     {
-        foreach (var pair in _tracks)
-        {
-            if (pair.Key != "master" && pair.Value.Pending.Count > 0)
-                return true;
-        }
-
-        return false;
-    }
-
-    private byte[] Read(int frames)
-    {
-        var need = frames * Channels;
-        if (_readerMix != _identity || _readerPos > _samplesWritten)
-        {
-            _readerMix = _identity;
-            _readerPos = Math.Max(0, _samplesWritten - need);
-        }
-
-        if (_samplesWritten - _readerPos > _ring.Length)
-            _readerPos = _samplesWritten;
-
         var available = _samplesWritten - _readerPos;
-        var take = (int)Math.Min(need, Math.Max(0, available));
-        var bytes = new byte[need * 2];
+        var take = (int)Math.Min(count, Math.Max(0, available));
         var index = (int)(_readerPos % _ring.Length);
         for (var i = 0; i < take; i++)
         {
             var sample = _ring[index];
-            bytes[i * 2] = (byte)sample;
-            bytes[i * 2 + 1] = (byte)(sample >> 8);
-            index = (index + 1) % _ring.Length;
+            var at = (offset + i) * 2;
+            bytes[at] = (byte)sample;
+            bytes[at + 1] = (byte)(sample >> 8);
+            if (++index == _ring.Length)
+                index = 0;
         }
 
         _readerPos += take;
-        return bytes;
+        return take;
     }
+
+    private static long TicksToFrames(long ticks)
+    {
+        var frequency = Stopwatch.Frequency;
+        return (ticks / frequency * SampleRate) + (ticks % frequency * SampleRate / frequency);
+    }
+
+    private static long FramesToTicks(long frames) => frames * Stopwatch.Frequency / SampleRate;
 
     private Track TrackFor(string id)
     {
@@ -238,6 +355,7 @@ public sealed class ProgramAudioMix
         public bool Mute;
         public bool SendToMaster = true;
         public int MaxPendingSamples = SampleRate * Channels * 2;
+        public long LastSubmit;
         public double LevelDb = -60;
         public double LevelSum;
         public int LevelCount;

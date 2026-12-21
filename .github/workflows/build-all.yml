@@ -54,6 +54,12 @@ jobs:
           name: studio_test_log
           path: apps/studio_native/test_studio.txt
 
+      # Bus audio master : volume, balance, écoute seule (les autres essais de ce projet demandent ffmpeg).
+      - name: Test the master audio bus
+        working-directory: apps/studio_native
+        run: |
+          dotnet test tests/EeccStudio.Broadcast.Tests/EeccStudio.Broadcast.Tests.csproj -c Release --filter "FullyQualifiedName~AudioMixTests" --logger "console;verbosity=normal"
+
       - name: Publish EECC Studio Native (.NET 8 Win-x64 Self-Contained)
         working-directory: apps/studio_native
         run: |

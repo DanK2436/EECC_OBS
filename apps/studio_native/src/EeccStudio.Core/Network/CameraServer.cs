@@ -82,11 +82,18 @@ public sealed class CameraServer : IDisposable
     /// <summary>Incruste textes et images sur l'image servie aux téléphones.</summary>
     public Func<byte[], byte[]?>? DecorateOnAirFrame { get; set; }
 
+    private readonly object _decorateGate = new();
     private byte[]? _decoratedFrame;
     private byte[]? _decoratedSource;
     private long _decoratedAt;
 
-    /// <summary>Image à l'antenne : le programme choisi, sinon la dernière image de téléphone reçue.</summary>
+    /// <summary>
+    /// Image à l'antenne, habillée (textes, bandeaux, images) : la même pour le direct EECC TV,
+    /// l'enregistrement et les plateformes externes.
+    /// Une seule incrustation à la fois : le relais, l'enregistreur et les sorties externes
+    /// la demandent en parallèle, et le dessin GDI+ ne supporte pas les accès simultanés
+    /// (un habillage pouvait alors disparaître de l'image envoyée).
+    /// </summary>
     public byte[]? OnAirFrameBytes
     {
         get
@@ -94,21 +101,25 @@ public sealed class CameraServer : IDisposable
             var raw = ActiveProgramFrameBytes ?? LatestCameraFrameBytes;
             if (raw == null || DecorateOnAirFrame == null)
                 return raw;
-            var now = Environment.TickCount64;
-            if (ReferenceEquals(raw, _decoratedSource) && _decoratedFrame != null && now - _decoratedAt < 80)
-                return _decoratedFrame;
-            try
+            lock (_decorateGate)
             {
-                var decorated = DecorateOnAirFrame(raw);
-                var frame = decorated is { Length: > 3 } ? decorated : raw;
-                _decoratedSource = raw;
-                _decoratedFrame = frame;
-                _decoratedAt = now;
-                return frame;
-            }
-            catch
-            {
-                return raw;
+                var now = Environment.TickCount64;
+                // Même image de caméra : l'image habillée resert 40 ms (≈ 25 i/s pour les animations).
+                if (ReferenceEquals(raw, _decoratedSource) && _decoratedFrame != null && now - _decoratedAt < 40)
+                    return _decoratedFrame;
+                try
+                {
+                    var decorated = DecorateOnAirFrame(raw);
+                    var frame = decorated is { Length: > 3 } ? decorated : raw;
+                    _decoratedSource = raw;
+                    _decoratedFrame = frame;
+                    _decoratedAt = now;
+                    return frame;
+                }
+                catch
+                {
+                    return raw;
+                }
             }
         }
     }

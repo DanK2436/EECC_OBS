@@ -78,7 +78,9 @@ public static class ProgramGraphicStamp
             canvas.PixelOffsetMode = PixelOffsetMode.HighQuality;
             canvas.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
             canvas.Clear(Color.FromArgb(10, 12, 14));
-            var fit = Math.Min(OutputWidth / (float)image.Width, OutputHeight / (float)image.Height);
+            // Remplit tout le cadre (recadrage centré) : pas de bandes noires sur les côtés,
+            // comme dans le relais EECC TV et l'enregistrement.
+            var fit = Math.Max(OutputWidth / (float)image.Width, OutputHeight / (float)image.Height);
             var drawnWidth = image.Width * fit;
             var drawnHeight = image.Height * fit;
             canvas.DrawImage(image, (OutputWidth - drawnWidth) / 2f, (OutputHeight - drawnHeight) / 2f, drawnWidth, drawnHeight);

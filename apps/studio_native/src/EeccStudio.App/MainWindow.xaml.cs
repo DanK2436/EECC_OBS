@@ -1009,7 +1009,8 @@ namespace EeccStudio
 
                 _masterRecorder?.Start(
                     config,
-                    () => _cameraServer.ActiveProgramFrameBytes,
+                    // Image habillée (textes, bandeaux, images), comme le direct EECC TV.
+                    () => _cameraServer.OnAirFrameBytes,
                     frames => _audioEngine?.RenderMaster(frames) ?? Array.Empty<byte>());
                 _audioEngine?.IsoRecorder.StartRecording();
                 File.WriteAllText(fullPath, $"EECC Studio Master Broadcast Recording\nCulte: {_cameraServer.ProgramTitle}\nDate: {DateTime.Now}\nÉglise: {_cameraServer.ChurchName}\n");

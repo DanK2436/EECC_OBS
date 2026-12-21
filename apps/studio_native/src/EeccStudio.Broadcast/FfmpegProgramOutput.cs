@@ -249,6 +249,9 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         }
         else
         {
+            // 1080p plein cadre, sans bandes noires sur les côtés.
+            args.Add("-vf");
+            args.Add(PublicProgramRelay.FillFilter(1920, 1080));
             args.Add("-b:v");
             args.Add("3500k");
         }

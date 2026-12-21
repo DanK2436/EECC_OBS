@@ -162,6 +162,10 @@ namespace EeccStudio.Broadcast
                 psi.ArgumentList.Add("18"); // Pratiquement sans perte visuelle
             }
 
+            // Toujours 1080p plein cadre : ni bandes noires, ni changement de taille quand un
+            // habillage apparaît (l'image habillée et l'image brute n'ont pas la même taille).
+            psi.ArgumentList.Add("-vf");
+            psi.ArgumentList.Add(PublicProgramRelay.FillFilter(1920, 1080));
             psi.ArgumentList.Add("-pix_fmt");
             psi.ArgumentList.Add("yuv420p");
 

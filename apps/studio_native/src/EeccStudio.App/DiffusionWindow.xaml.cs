@@ -171,7 +171,8 @@ public partial class DiffusionWindow : Window
                 plan,
                 new CameraServerTvOutput(_server),
                 new FfmpegOutputFactory(),
-                () => _server.ActiveProgramFrameBytes ?? _server.LatestCameraFrameBytes ?? EeccTvFrames.Slate,
+                // Image habillée (textes, bandeaux, images) pour YouTube, Facebook et TikTok aussi.
+                () => _server.OnAirFrameBytes ?? EeccTvFrames.Slate,
                 frames => _audio.RenderMaster(frames));
 
             TxtStatus.Text = Format(snapshot);

@@ -12,6 +12,10 @@ namespace EeccStudio.Core.Tests
             Assert.Contains("-use_wallclock_as_timestamps 1", args);
             Assert.Contains("fps=30", args);
             Assert.Contains("scale=1920:1080", args);
+            // Remplissage sans bandes noires : agrandi puis recadré, jamais complété par « pad ».
+            Assert.Contains("force_original_aspect_ratio=increase", args);
+            Assert.Contains("crop=1920:1080", args);
+            Assert.DoesNotContain("pad=", args);
             Assert.Contains("-b:v 4500k -maxrate 4500k -bufsize 9000k", args);
             Assert.Contains("-g 60", args);
             Assert.Contains("expr:gte(t,n_forced*2)", args);

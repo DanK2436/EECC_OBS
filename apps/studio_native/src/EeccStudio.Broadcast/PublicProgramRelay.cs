@@ -149,6 +149,16 @@ public sealed class PublicProgramRelay
         }
     }
 
+    /// <summary>
+    /// Remplit tout le cadre sans bandes noires : l'image est agrandie jusqu'à couvrir
+    /// le format 16:9 puis recadrée au centre (avant : bandes noires sur les côtés dès
+    /// que l'image de la caméra n'était pas exactement en 16:9).
+    /// Partagé par le relais EECC TV, l'enregistrement et les sorties YouTube/Facebook.
+    /// </summary>
+    public static string FillFilter(int width, int height) =>
+        $"scale={width}:{height}:force_original_aspect_ratio=increase:flags=lanczos," +
+        $"crop={width}:{height},setsar=1";
+
     /// <summary>Arguments ffmpeg (exposés pour les tests).</summary>
     public static string BuildArguments(int port, string encoder, string directory, string session, int height, int bitrateKbps)
     {
@@ -168,8 +178,7 @@ public sealed class PublicProgramRelay
         var gop = OutputFps * SegmentSeconds;
         var filter =
             $"fps={OutputFps}," +
-            $"scale={width}:{height}:force_original_aspect_ratio=decrease:flags=lanczos," +
-            $"pad={width}:{height}:(ow-iw)/2:(oh-ih)/2:color=black," +
+            FillFilter(width, height) + "," +
             $"format={pixel}";
         var segment = Path.Combine(directory, $"seg_{session}_%05d.ts");
         var playlist = Path.Combine(directory, PlaylistName);

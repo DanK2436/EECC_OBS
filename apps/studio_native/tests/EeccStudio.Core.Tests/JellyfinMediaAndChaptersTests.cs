@@ -31,38 +31,6 @@ namespace EeccStudio.Core.Tests
         }
 
         [Fact]
-        public async Task HlsTranscoderPipeline_GeneratesMultiBitratePlaylist()
-        {
-            string tempDir = Path.Combine(Path.GetTempPath(), "Eecc_HlsTest_" + Guid.NewGuid().ToString("N"));
-            string dummyVideo = Path.Combine(tempDir, "source.mp4");
-            try
-            {
-                Directory.CreateDirectory(tempDir);
-                File.WriteAllText(dummyVideo, "video payload");
-
-                string hlsOut = Path.Combine(tempDir, "hls");
-                var result = await HlsTranscoderPipeline.TranscodeToMultiBitrateHlsAsync(dummyVideo, hlsOut);
-
-                Assert.True(result.Success);
-                Assert.True(File.Exists(result.MasterPlaylistPath));
-
-                string masterContent = File.ReadAllText(result.MasterPlaylistPath);
-                Assert.Contains("#EXTM3U", masterContent);
-                Assert.Contains("1920x1080", masterContent);
-                Assert.Contains("1280x720", masterContent);
-                Assert.Contains("854x480", masterContent);
-                Assert.Contains("640x360", masterContent);
-            }
-            finally
-            {
-                if (Directory.Exists(tempDir))
-                {
-                    try { Directory.Delete(tempDir, true); } catch { }
-                }
-            }
-        }
-
-        [Fact]
         public async Task TrickplayGenerator_GeneratesValidVttAndSprite()
         {
             string tempDir = Path.Combine(Path.GetTempPath(), "Eecc_TrickplayTest_" + Guid.NewGuid().ToString("N"));

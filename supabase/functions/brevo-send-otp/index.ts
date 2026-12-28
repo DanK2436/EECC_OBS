@@ -312,7 +312,9 @@ serve(async (req) => {
     const withdrawValidity = settings?.otp_validity_minutes || 5;
     const withdrawExpires = new Date(Date.now() + withdrawValidity * 60 * 1000).toISOString();
 
-    await supabaseClient
+    // Un nouveau code n'est possible que pour une demande pas encore validée. Sans ce
+    // filtre, un retrait déjà payé pouvait repasser « en attente de code » et être payé deux fois.
+    const { data: armed, error: armError } = await supabaseClient
       .from("withdrawal_requests")
       .update({
         status: "pending_otp",
@@ -321,7 +323,17 @@ serve(async (req) => {
         otp_attempts: 0,
         otp_expires_at: withdrawExpires,
       })
-      .eq("id", withdrawal_id);
+      .eq("id", withdrawal_id)
+      .in("status", ["draft", "pending_otp", "otp_expired"])
+      .select("id");
+    if (armError) throw armError;
+
+    if (!armed || armed.length === 0) {
+      return new Response(
+        JSON.stringify({ error: `Impossible d'envoyer un code : cette demande est au statut « ${withdrawal.status} ».` }),
+        { status: 409, headers: { ...corsHeaders, "Content-Type": "application/json" } },
+      );
+    }
 
     const emailResult = await sendBrevoEmail(
       brevoApiKey,

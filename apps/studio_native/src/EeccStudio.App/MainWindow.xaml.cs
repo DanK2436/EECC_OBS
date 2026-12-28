@@ -1002,8 +1002,8 @@ namespace EeccStudio
                 {
                     FileNamePrefix = $"EECC_Culte_{_cameraServer.ChurchName.Replace(' ', '_')}",
                     ContainerFormat = "mkv",
-                    TargetFps = 60,
-                    VideoBitrateKbps = 50000,
+                    TargetFps = 30, // cadence des caméras
+                    VideoBitrateKbps = 12000, // 1080p très net, environ 5 Go par heure
                     UseHardwareEncoder = true
                 };
 

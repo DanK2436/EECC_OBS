@@ -127,22 +127,38 @@ serve(async (req) => {
       targetStatus = "failed";
     }
 
-    if (donation.status === targetStatus) {
+    // Rien à faire : même statut, statut inconnu (« pending »), ou don déjà confirmé.
+    // Un don confirmé n'est jamais rétrogradé par une notification tardive ou rejouée.
+    if (donation.status === targetStatus || targetStatus === "pending" || donation.status === "confirmed") {
       return new Response(
-        JSON.stringify({ received: true, status: targetStatus, idempotent: true }),
+        JSON.stringify({ received: true, status: donation.status, idempotent: true }),
         { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
       );
     }
 
-    await supabaseClient
+    // Les frais doivent rester entre 0 et le montant du don (ils entrent dans le solde).
+    const fee = Number(payload.fee);
+    const feeIsValid = payload.fee !== undefined && Number.isFinite(fee) && fee >= 0 && fee <= Number(donation.amount);
+
+    const { data: updated, error: updateError } = await supabaseClient
       .from("donations")
       .update({
         status: targetStatus,
         ussd_status: targetStatus === "confirmed" ? "confirmed" : "failed",
         provider_transaction_id: transactionId || donation.provider_transaction_id,
-        provider_fee: payload.fee !== undefined ? payload.fee : donation.provider_fee,
+        provider_fee: feeIsValid ? fee : donation.provider_fee,
       })
-      .eq("id", donation.id);
+      .eq("id", donation.id)
+      .neq("status", "confirmed")
+      .select("id");
+    // En cas d'erreur, répondre 500 pour que Maishapay renvoie la notification.
+    if (updateError) throw updateError;
+    if (!updated || updated.length === 0) {
+      return new Response(
+        JSON.stringify({ received: true, status: "confirmed", idempotent: true }),
+        { status: 200, headers: { ...corsHeaders, "Content-Type": "application/json" } }
+      );
+    }
 
     await supabaseClient.rpc("log_audit_event", {
       p_actor_id: donation.donor_id || null,

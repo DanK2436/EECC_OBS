@@ -562,14 +562,19 @@ public class LiveTransportTests
 
             var process = Process.Start(start) ?? throw new InvalidOperationException("ffmpeg n'a pas démarré");
             var stderr = new StringBuilder();
-            process.ErrorDataReceived += (_, eventArgs) =>
-            {
-                if (!string.IsNullOrWhiteSpace(eventArgs.Data))
-                    stderr.AppendLine(eventArgs.Data);
-            };
-            process.OutputDataReceived += (_, _) => { };
-            process.BeginErrorReadLine();
-            process.BeginOutputReadLine();
+            // Fils dédiés : sous Windows, BeginErrorReadLine bloque un fil partagé par processus,
+            // et avec trois récepteurs il n'en restait plus assez pour la régie testée.
+            foreach (var reader in new TextReader[] { process.StandardError, process.StandardOutput })
+                new Thread(() =>
+                {
+                    try
+                    {
+                        while (reader.ReadLine() is { } line)
+                            if (!string.IsNullOrWhiteSpace(line))
+                                lock (stderr) stderr.AppendLine(line);
+                    }
+                    catch { /* processus arrêté */ }
+                }) { IsBackground = true }.Start();
 
             var deadline = DateTime.UtcNow.AddSeconds(4);
             while (DateTime.UtcNow < deadline)
@@ -653,22 +658,12 @@ public class LiveTransportTests
 
         private static bool IsListening(int port)
         {
-            var needle = ":" + port.ToString("X4");
-            foreach (var table in new[] { "/proc/net/tcp", "/proc/net/tcp6" })
-            {
-                if (!File.Exists(table))
-                    continue;
-                foreach (var line in File.ReadLines(table))
-                {
-                    var parts = line.Split(' ', StringSplitOptions.RemoveEmptyEntries);
-                    if (parts.Length < 4 || parts[3] != "0A")
-                        continue;
-                    if (parts[1].EndsWith(needle, StringComparison.OrdinalIgnoreCase))
-                        return true;
-                }
-            }
-
-            return false;
+            // Fonctionne sous Windows comme sous Linux (lire /proc/net/tcp faisait toujours échouer
+            // ces tests sous Windows, la plateforme de la régie). Aucune connexion n'est ouverte :
+            // en mode écoute, ffmpeg n'accepte qu'un seul client.
+            return System.Net.NetworkInformation.IPGlobalProperties.GetIPGlobalProperties()
+                .GetActiveTcpListeners()
+                .Any(endpoint => endpoint.Port == port);
         }
     }
 }

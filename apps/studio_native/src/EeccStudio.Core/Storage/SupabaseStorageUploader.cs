@@ -52,6 +52,8 @@ namespace EeccStudio.Core.Storage
             request.Headers.Add("apikey", _config.ServiceRoleOrAnonKey);
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ServiceRoleOrAnonKey);
             request.Headers.Add("x-upsert", "true");
+            if (!_config.SupabaseUrl.Contains("your-project"))
+                EeccStudio.Broadcast.StudioSecret.Authorize(request);
 
             using var fileStream = File.OpenRead(localFilePath);
             using var content = new StreamContent(fileStream);

@@ -21,6 +21,8 @@ namespace EeccStudio.Core.Tests
             Assert.Contains("expr:gte(t,n_forced*2)", args);
             Assert.Contains("seg_1219101500_%05d.ts", args);
             Assert.DoesNotContain("append_list", args);
+            // Refusée sur une entrée par les versions récentes de ffmpeg : le relais ne démarrait pas.
+            Assert.DoesNotContain("thread_queue_size", args);
         }
 
         [Theory]

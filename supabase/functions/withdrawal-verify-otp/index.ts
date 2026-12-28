@@ -132,19 +132,37 @@ serve(async (req) => {
       });
     }
 
+    // L'essai est compté AVANT de comparer le code, et seulement si le compteur n'a pas
+    // changé entre-temps : des essais envoyés en parallèle ne contournent pas la limite de 5.
+    const nextAttempts = withdrawal.otp_attempts + 1;
+    const { data: counted, error: countError } = await supabaseClient
+      .from("withdrawal_requests")
+      .update({ otp_attempts: nextAttempts })
+      .eq("id", withdrawal_id)
+      .eq("status", "pending_otp")
+      .eq("otp_attempts", withdrawal.otp_attempts)
+      .select("id");
+    if (countError) throw countError;
+
+    if (!counted || counted.length === 0) {
+      return new Response(JSON.stringify({ error: "Un autre essai est en cours. Réessayez dans un instant." }), {
+        status: 409,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
+
     // Comparaison du hachage
     const computedHash = await hashOtpWithSalt(otp_code, withdrawal.otp_salt);
     if (computedHash !== withdrawal.otp_hash) {
-      const nextAttempts = withdrawal.otp_attempts + 1;
       const willLock = nextAttempts >= 5;
 
-      await supabaseClient
-        .from("withdrawal_requests")
-        .update({
-          otp_attempts: nextAttempts,
-          status: willLock ? "locked" : "pending_otp",
-        })
-        .eq("id", withdrawal_id);
+      if (willLock) {
+        await supabaseClient
+          .from("withdrawal_requests")
+          .update({ status: "locked" })
+          .eq("id", withdrawal_id)
+          .eq("status", "pending_otp");
+      }
 
       await supabaseClient.rpc("log_audit_event", {
         p_actor_id: user.id,
@@ -166,14 +184,25 @@ serve(async (req) => {
       );
     }
 
-    // Succès de la vérification OTP
-    await supabaseClient
+    // Succès de la vérification OTP. La demande est « réservée » en une seule opération :
+    // si deux validations arrivent en même temps, une seule peut déclencher le décaissement.
+    const { data: claimed, error: claimError } = await supabaseClient
       .from("withdrawal_requests")
       .update({
         status: "otp_verified",
         otp_verified_at: new Date().toISOString(),
       })
-      .eq("id", withdrawal_id);
+      .eq("id", withdrawal_id)
+      .eq("status", "pending_otp")
+      .select("id");
+    if (claimError) throw claimError;
+
+    if (!claimed || claimed.length === 0) {
+      return new Response(JSON.stringify({ error: "Cette demande de retrait est déjà en cours de traitement." }), {
+        status: 409,
+        headers: { ...corsHeaders, "Content-Type": "application/json" },
+      });
+    }
 
     await supabaseClient.rpc("log_audit_event", {
       p_actor_id: user.id,

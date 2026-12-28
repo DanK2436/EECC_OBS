@@ -119,10 +119,11 @@ serve(async (req) => {
       donor_phone,
       method,
       payment_channel,
-      callback_url,
     } = await req.json();
+    // L'adresse de notification n'est jamais fournie par le client : un tiers pourrait
+    // recevoir la notification signée de Maishapay, puis fabriquer de fausses confirmations.
 
-    if (!amount || Number(amount) <= 0) {
+    if (!Number.isFinite(Number(amount)) || Number(amount) <= 0) {
       return new Response(JSON.stringify({ error: "Montant invalide" }), {
         status: 400,
         headers: { ...corsHeaders, "Content-Type": "application/json" },
@@ -196,7 +197,7 @@ serve(async (req) => {
               chanel: "MOBILEMONEY",
               provider: maishapayProvider,
               walletID: donor_phone,
-              callbackUrl: callback_url || `${supabaseUrl}/functions/v1/maishapay-webhook`,
+              callbackUrl: `${supabaseUrl}/functions/v1/maishapay-webhook`,
             }),
           });
 

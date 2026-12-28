@@ -17,7 +17,7 @@ namespace EeccStudio.Core.Network
     /// </summary>
     public sealed class ObsWebSocketServer : IDisposable
     {
-        private readonly HttpListener _listener = new();
+        private HttpListener _listener = new();
         private readonly ConcurrentDictionary<string, WebSocket> _clients = new();
         private CancellationTokenSource? _cts;
         private Task? _listenerTask;
@@ -57,14 +57,15 @@ namespace EeccStudio.Core.Network
 
             try
             {
-                _listener.Prefixes.Clear();
+                _listener = new HttpListener();
                 _listener.Prefixes.Add($"http://*:{Port}/");
                 _listener.Start();
             }
-            catch
+            catch (HttpListenerException)
             {
-                // Fallback localhost si écoute globale restreinte par l'OS
-                _listener.Prefixes.Clear();
+                // Sans droits administrateur, Windows refuse l'écoute réseau. Un HttpListener
+                // qui a échoué est inutilisable : il en faut un neuf pour l'écoute locale.
+                _listener = new HttpListener();
                 _listener.Prefixes.Add($"http://localhost:{Port}/");
                 _listener.Start();
             }

@@ -1,0 +1,11 @@
+# Réglages de déploiement des fonctions serveur, lus par « supabase functions deploy ».
+project_id = "rwojdiomftillhsamjal"
+
+# Maishapay n'envoie pas de jeton Supabase : la fonction vérifie elle-même la signature.
+[functions.maishapay-webhook]
+verify_jwt = false
+
+# Un fidèle non connecté appelle avec la clé publiable (sb_publishable_…), qui n'est pas un
+# jeton JWT : la passerelle le refuserait. La fonction vérifie elle-même la session s'il y en a une.
+[functions.create-donation-intent]
+verify_jwt = false

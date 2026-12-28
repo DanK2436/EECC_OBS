@@ -11,6 +11,12 @@ public static class StudioSecret
 
     public static string Current => _current ??= Load();
 
+    /// <summary>En-tête exigé par Supabase Storage pour écrire ou supprimer un fichier de la régie.</summary>
+    public const string HeaderName = "x-studio-secret";
+
+    public static void Authorize(System.Net.Http.HttpRequestMessage request) =>
+        request.Headers.TryAddWithoutValidation(HeaderName, Current);
+
     public static string Path { get; } = System.IO.Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData),
         "EECC_Studio",

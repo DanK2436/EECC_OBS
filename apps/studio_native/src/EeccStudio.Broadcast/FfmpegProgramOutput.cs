@@ -67,7 +67,6 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
             FileName = ffmpeg,
             UseShellExecute = false,
             CreateNoWindow = true,
-            RedirectStandardOutput = true,
             RedirectStandardError = true
         };
         AddArguments(startInfo, video.FfmpegPath, audio.FfmpegPath, _destination.Vertical);
@@ -85,13 +84,12 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         }
 
         _process = process;
-        process.OutputDataReceived += (_, _) => { };
-        process.ErrorDataReceived += (_, eventArgs) => AppendStderr(eventArgs.Data);
-        process.BeginOutputReadLine();
-        process.BeginErrorReadLine();
+        _ = PumpThread.ReadLines(process.StandardError, AppendStderr);
 
-        var videoPump = Task.Run(() => PumpVideo(process, video, currentFrame));
-        var audioPump = Task.Run(() => PumpAudio(process, audio, renderAudio));
+        // Un fil dédié par flux : ces boucles bloquent en permanence. Sur les fils partagés,
+        // elles empêchaient les autres sorties de se connecter (échec dès la deuxième plateforme).
+        var videoPump = PumpThread.Start(() => PumpVideo(process, video, currentFrame));
+        var audioPump = PumpThread.Start(() => PumpAudio(process, audio, renderAudio));
 
         var deadline = DateTime.UtcNow.AddSeconds(12);
         while (DateTime.UtcNow < deadline && !HasStartedOutput())
@@ -162,13 +160,14 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         try
         {
             video.WaitConnected(process, TimeSpan.FromSeconds(8));
+            var pace = new ProgramPace(1000.0 / 30);
             while (!_stopping && !process.HasExited)
             {
                 var frame = currentFrame() ?? EeccTvFrames.Slate;
                 if (frame.Length < 4 || frame[0] != 0xFF || frame[1] != 0xD8)
                     frame = EeccTvFrames.Slate;
                 video.Write(frame);
-                Thread.Sleep(90);
+                pace.Wait();
             }
         }
         catch (Exception ex)
@@ -184,6 +183,7 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         {
             audio.WaitConnected(process, TimeSpan.FromSeconds(8));
             var expected = FramesPerTick * 4;
+            var pace = new ProgramPace(FramesPerTick * 1000.0 / 44100);
             while (!_stopping && !process.HasExited)
             {
                 var pcm = renderAudio(FramesPerTick) ?? Array.Empty<byte>();
@@ -195,7 +195,7 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
                 }
 
                 audio.Write(pcm);
-                Thread.Sleep(90);
+                pace.Wait();
             }
         }
         catch (Exception ex)
@@ -213,8 +213,14 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         var args = new List<string>
         {
             "-hide_banner", "-loglevel", "info",
-            "-f", "s16le", "-ar", "44100", "-ac", "2", "-probesize", "32", "-analyzeduration", "0", "-i", audio,
-            "-fflags", "nobuffer+fastseek", "-flags", "low_delay", "-f", "image2pipe", "-vcodec", "mjpeg", "-framerate", "30", "-i", video,
+            // « probesize/analyzeduration » : sans eux, ffmpeg écoute plusieurs secondes de son
+            // avant d'ouvrir l'image, et le son garde cette avance sur la vidéo.
+            "-probesize", "32", "-analyzeduration", "0", "-f", "s16le", "-ar", "44100", "-ac", "2", "-i", audio,
+            // Images horodatées à leur arrivée : la vidéo reste calée sur le son quelle que
+            // soit la cadence réelle. Avec « -fflags nobuffer », ffmpeg n'encodait aucune image.
+            // Analyse réduite à 0,1 s : par défaut ffmpeg étudie l'image 2 à 6 s avant de démarrer
+            // (la sortie vers la plateforme expirait alors). « 0 » signifie « valeur par défaut ».
+            "-fpsprobesize", "0", "-analyzeduration", "100000", "-use_wallclock_as_timestamps", "1", "-f", "image2pipe", "-vcodec", "mjpeg", "-i", video,
             "-map", "1:v:0", "-map", "0:a:0",
             "-c:v", videoCodec
         };
@@ -243,7 +249,7 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         if (vertical)
         {
             args.Add("-vf");
-            args.Add("scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black");
+            args.Add("fps=30,scale=1080:1920:force_original_aspect_ratio=decrease,pad=1080:1920:(ow-iw)/2:(oh-ih)/2:black");
             args.Add("-b:v");
             args.Add("2500k");
         }
@@ -251,13 +257,14 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         {
             // 1080p plein cadre, sans bandes noires sur les côtés.
             args.Add("-vf");
-            args.Add(PublicProgramRelay.FillFilter(1920, 1080));
+            args.Add("fps=30," + PublicProgramRelay.FillFilter(1920, 1080));
             args.Add("-b:v");
             args.Add("3500k");
         }
 
         args.AddRange(new[]
         {
+            "-af", "aresample=async=1000",
             "-maxrate", "4000k", "-bufsize", "7000k",
             "-c:a", "aac", "-b:a", "128k", "-ar", "44100", "-ac", "2",
             "-flush_packets", "1",
@@ -282,9 +289,10 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
         var redacted = SecretRedactor.Redact(line, _secrets);
         lock (_stderr)
         {
-            if (_stderr.Length > 4000)
-                return;
             _stderr.AppendLine(redacted);
+            // On garde la FIN du journal : c'est là qu'est la vraie erreur.
+            if (_stderr.Length > 12000)
+                _stderr.Remove(0, _stderr.Length - 8000);
         }
     }
 
@@ -322,7 +330,60 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
             text = _stderr.ToString().Trim();
         if (string.IsNullOrWhiteSpace(text))
             return "La destination a refusé la connexion. EECC TV n'est pas coupée.";
+        if (text.Length > 600)
+            text = text[^600..];
         return "La destination a refusé la connexion. EECC TV n'est pas coupée. " + text;
+    }
+}
+
+/// <summary>Lance une boucle bloquante de longue durée hors des fils partagés.</summary>
+internal static class PumpThread
+{
+    public static Task Start(Action loop) =>
+        Task.Factory.StartNew(loop, CancellationToken.None, TaskCreationOptions.LongRunning, TaskScheduler.Default);
+
+    /// <summary>
+    /// Lit les messages d'un processus sur un fil dédié. Sous Windows, BeginErrorReadLine bloque
+    /// un fil partagé par processus : avec plusieurs sorties, les connexions expiraient.
+    /// </summary>
+    public static Task ReadLines(TextReader reader, Action<string> onLine) =>
+        Start(() =>
+        {
+            try
+            {
+                while (reader.ReadLine() is { } line)
+                    onLine(line);
+            }
+            catch
+            {
+                // Processus arrêté et libéré.
+            }
+        });
+}
+
+/// <summary>Cadence régulière calée sur l'horloge : sans dérive, contrairement à une pause fixe.</summary>
+internal sealed class ProgramPace
+{
+    private readonly double _intervalMs;
+    private readonly Stopwatch _clock = Stopwatch.StartNew();
+    private long _ticks;
+
+    public ProgramPace(double intervalMs) => _intervalMs = intervalMs;
+
+    public void Wait()
+    {
+        _ticks++;
+        var wait = _ticks * _intervalMs - _clock.Elapsed.TotalMilliseconds;
+        if (wait > 0)
+        {
+            Thread.Sleep((int)Math.Ceiling(wait));
+        }
+        else if (wait < -500)
+        {
+            // Gros retard (machine chargée) : on repart de maintenant au lieu de rattraper en rafale.
+            _clock.Restart();
+            _ticks = 0;
+        }
     }
 }
 
@@ -347,7 +408,9 @@ internal sealed class ProgramTube : IDisposable
         if (OperatingSystem.IsWindows())
         {
             var name = "eecc-" + role + "-" + id;
-            var server = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous);
+            // Le son dispose d'une réserve (environ 6 s) : une pause de ffmpeg ne le fait pas perdre.
+            var buffer = role.Contains("audio", StringComparison.Ordinal) ? 1 << 20 : 0;
+            var server = new NamedPipeServerStream(name, PipeDirection.Out, 1, PipeTransmissionMode.Byte, PipeOptions.Asynchronous, 0, buffer);
             return new ProgramTube(@"\\.\pipe\" + name, null, server);
         }
 

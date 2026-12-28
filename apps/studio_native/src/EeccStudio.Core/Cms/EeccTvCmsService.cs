@@ -445,6 +445,7 @@ namespace EeccStudio.Core.Cms
             req.Headers.Add("apikey", _config.ApiKey);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
             req.Headers.Add("x-upsert", "true");
+            EeccStudio.Broadcast.StudioSecret.Authorize(req);
 
             using var fs = File.OpenRead(localFilePath);
             using var content = new StreamContent(fs);
@@ -470,6 +471,7 @@ namespace EeccStudio.Core.Cms
             using var req = new HttpRequestMessage(HttpMethod.Delete, url);
             req.Headers.Add("apikey", _config.ApiKey);
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", _config.ApiKey);
+            EeccStudio.Broadcast.StudioSecret.Authorize(req);
 
             using var resp = await _http.SendAsync(req, token).ConfigureAwait(false);
             return resp.IsSuccessStatusCode;

@@ -38,6 +38,9 @@ namespace EeccStudio.Broadcast
 
         public bool IsRecording => _isRecording;
         public string? CurrentRecordingFilePath { get; private set; }
+
+        /// <summary>Dernier message de ffmpeg (diagnostic).</summary>
+        public string? LastFfmpegMessage { get; private set; }
         public DateTime? RecordingStartedAt { get; private set; }
         public TimeSpan Duration => RecordingStartedAt.HasValue ? DateTime.UtcNow - RecordingStartedAt.Value : TimeSpan.Zero;
 
@@ -90,8 +93,7 @@ namespace EeccStudio.Broadcast
                 FileName = ffmpeg,
                 UseShellExecute = false,
                 CreateNoWindow = true,
-                RedirectStandardError = true,
-                RedirectStandardOutput = true
+                RedirectStandardError = true
             };
 
             // Arguments FFmpeg pour enregistrement maître ultra-qualité
@@ -99,7 +101,12 @@ namespace EeccStudio.Broadcast
             psi.ArgumentList.Add("-loglevel");
             psi.ArgumentList.Add("warning");
 
-            // Entrée audio PCM 16-bit 44.1 kHz stéréo
+            // Entrée audio PCM 16-bit 44.1 kHz stéréo. Sans « probesize/analyzeduration »,
+            // ffmpeg écoute plusieurs secondes de son avant d'ouvrir l'image (son en avance).
+            psi.ArgumentList.Add("-probesize");
+            psi.ArgumentList.Add("32");
+            psi.ArgumentList.Add("-analyzeduration");
+            psi.ArgumentList.Add("0");
             psi.ArgumentList.Add("-f");
             psi.ArgumentList.Add("s16le");
             psi.ArgumentList.Add("-ar");
@@ -110,12 +117,20 @@ namespace EeccStudio.Broadcast
             psi.ArgumentList.Add(_audioTube.FfmpegPath);
 
             // Entrée vidéo MJPEG/Raw pipe
+            // Horodatage à l'arrivée : sans cela, dès que la régie envoie moins d'images que
+            // prévu, la vidéo enregistrée défilait en accéléré par rapport au son.
+            // Démarrage immédiat : par défaut ffmpeg étudie l'image plusieurs secondes et le début
+            // du son est perdu (analyse réduite à 0,1 s ; « 0 » signifierait « valeur par défaut »).
+            psi.ArgumentList.Add("-fpsprobesize");
+            psi.ArgumentList.Add("0");
+            psi.ArgumentList.Add("-analyzeduration");
+            psi.ArgumentList.Add("100000");
+            psi.ArgumentList.Add("-use_wallclock_as_timestamps");
+            psi.ArgumentList.Add("1");
             psi.ArgumentList.Add("-f");
             psi.ArgumentList.Add("image2pipe");
             psi.ArgumentList.Add("-vcodec");
             psi.ArgumentList.Add("mjpeg");
-            psi.ArgumentList.Add("-framerate");
-            psi.ArgumentList.Add(config.TargetFps.ToString());
             psi.ArgumentList.Add("-i");
             psi.ArgumentList.Add(_videoTube.FfmpegPath);
 
@@ -165,7 +180,9 @@ namespace EeccStudio.Broadcast
             // Toujours 1080p plein cadre : ni bandes noires, ni changement de taille quand un
             // habillage apparaît (l'image habillée et l'image brute n'ont pas la même taille).
             psi.ArgumentList.Add("-vf");
-            psi.ArgumentList.Add(PublicProgramRelay.FillFilter(1920, 1080));
+            psi.ArgumentList.Add($"fps={config.TargetFps}," + PublicProgramRelay.FillFilter(1920, 1080));
+            psi.ArgumentList.Add("-af");
+            psi.ArgumentList.Add("aresample=async=1000");
             psi.ArgumentList.Add("-pix_fmt");
             psi.ArgumentList.Add("yuv420p");
 
@@ -196,6 +213,12 @@ namespace EeccStudio.Broadcast
             try
             {
                 _process = Process.Start(psi) ?? throw new InvalidOperationException("Échec de démarrage du processus FFmpeg Master.");
+                // Les messages de ffmpeg doivent être lus, sinon il finit par se bloquer.
+                _ = PumpThread.ReadLines(_process.StandardError, line =>
+                {
+                    if (!string.IsNullOrWhiteSpace(line))
+                        LastFfmpegMessage = line;
+                });
             }
             catch (Exception ex)
             {
@@ -209,8 +232,11 @@ namespace EeccStudio.Broadcast
             _cts = new CancellationTokenSource();
             var token = _cts.Token;
 
-            _videoPumpTask = Task.Run(() => PumpVideoLoop(_process, _videoTube, currentFrame, config.TargetFps, token));
-            _audioPumpTask = Task.Run(() => PumpAudioLoop(_process, _audioTube, renderAudio, token));
+            var process = _process;
+            var videoTube = _videoTube;
+            var audioTube = _audioTube;
+            _videoPumpTask = PumpThread.Start(() => PumpVideoLoop(process, videoTube, currentFrame, config.TargetFps, token));
+            _audioPumpTask = PumpThread.Start(() => PumpAudioLoop(process, audioTube, renderAudio, token));
 
             RecordingStarted?.Invoke(outputFilePath);
             return true;
@@ -225,7 +251,12 @@ namespace EeccStudio.Broadcast
             var filePath = CurrentRecordingFilePath ?? "";
 
             _cts?.Cancel();
-            try { _process?.WaitForExit(3000); } catch { }
+            // Fermer les tubes signale la fin à ffmpeg, qui termine proprement le fichier
+            // (avant, il était tué au bout de 3 s et le fichier restait inachevé).
+            try { Task.WaitAll(new[] { _videoPumpTask, _audioPumpTask }.Where(t => t != null).Cast<Task>().ToArray(), 2000); } catch { }
+            _videoTube?.Dispose();
+            _audioTube?.Dispose();
+            try { _process?.WaitForExit(10000); } catch { }
 
             Cleanup();
             RecordingStopped?.Invoke(filePath, duration);
@@ -236,7 +267,7 @@ namespace EeccStudio.Broadcast
             try
             {
                 tube.WaitConnected(proc, TimeSpan.FromSeconds(5));
-                int intervalMs = Math.Max(5, 1000 / fps);
+                var pace = new ProgramPace(1000.0 / Math.Max(1, fps));
 
                 while (!token.IsCancellationRequested && !proc.HasExited)
                 {
@@ -249,7 +280,7 @@ namespace EeccStudio.Broadcast
                     {
                         tube.Write(EeccTvFrames.Slate);
                     }
-                    Thread.Sleep(intervalMs);
+                    pace.Wait();
                 }
             }
             catch { }
@@ -261,6 +292,7 @@ namespace EeccStudio.Broadcast
             {
                 tube.WaitConnected(proc, TimeSpan.FromSeconds(5));
                 const int framesPerTick = 4410; // 100 ms
+                var pace = new ProgramPace(100);
 
                 while (!token.IsCancellationRequested && !proc.HasExited)
                 {
@@ -269,7 +301,7 @@ namespace EeccStudio.Broadcast
                     {
                         tube.Write(pcm);
                     }
-                    Thread.Sleep(90);
+                    pace.Wait();
                 }
             }
             catch { }

@@ -186,9 +186,12 @@ public sealed class PublicProgramRelay
         return
             "-hide_banner -loglevel error " +
             // Vidéo : flux MJPEG de la régie, horodaté à la réception (cadence réelle).
-            $"-use_wallclock_as_timestamps 1 -thread_queue_size 512 -i http://127.0.0.1:{port}/live/stream " +
+            // Pas de -thread_queue_size : les versions récentes de ffmpeg (celle que
+            // l'installateur télécharge) le refusent sur une entrée et le relais ne démarrait pas.
+            // Analyse réduite à 0,1 s : démarrage immédiat, sans perdre le début du son.
+            $"-fpsprobesize 0 -analyzeduration 100000 -use_wallclock_as_timestamps 1 -i http://127.0.0.1:{port}/live/stream " +
             // Audio : PCM du mélangeur, poussé en temps réel.
-            "-thread_queue_size 512 -f s16le -ar 44100 -ac 2 -i pipe:0 " +
+            "-probesize 32 -analyzeduration 0 -f s16le -ar 44100 -ac 2 -i pipe:0 " +
             "-map 0:v:0 -map 1:a:0 " +
             $"-vf \"{filter}\" -r {OutputFps} " +
             $"{video} -g {gop} -keyint_min {gop} -force_key_frames \"expr:gte(t,n_forced*{SegmentSeconds})\" " +
@@ -225,7 +228,7 @@ public sealed class PublicProgramRelay
 
         var pump = new CancellationTokenSource();
         var stdin = process.StandardInput.BaseStream;
-        _ = Task.Run(() => PumpAudio(stdin, pump.Token));
+        _ = PumpThread.Start(() => PumpAudio(stdin, pump.Token));
         lock (_gate)
         {
             _ffmpeg = process;
@@ -396,6 +399,7 @@ public sealed class PublicProgramRelay
         request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
         request.Headers.Add("apikey", key);
         request.Headers.Add("x-upsert", "true");
+        StudioSecret.Authorize(request);
         // Durée de cache côté CDN Supabase : la playlist doit toujours être fraîche.
         request.Headers.TryAddWithoutValidation("cache-control", cacheControl);
         request.Content = new ByteArrayContent(bytes);
@@ -413,6 +417,7 @@ public sealed class PublicProgramRelay
             using var request = new HttpRequestMessage(HttpMethod.Delete, $"{url}/storage/v1/object/live");
             request.Headers.Authorization = new AuthenticationHeaderValue("Bearer", key);
             request.Headers.Add("apikey", key);
+            StudioSecret.Authorize(request);
             request.Content = new StringContent($"{{\"prefixes\":[{prefixes}]}}", Encoding.UTF8, "application/json");
             using var response = await Http.SendAsync(request, cancellationToken);
             return response.IsSuccessStatusCode;

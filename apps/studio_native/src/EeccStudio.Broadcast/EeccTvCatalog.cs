@@ -108,7 +108,7 @@ public static class EeccTvCatalog
 
         IsLiveAnnounced = true;
         StartHeartbeat(usesRelay);
-        return new LivePublishResult(true, message + (usesRelay ? " Flux publié via le relais cloud." : ""));
+        return new LivePublishResult(true, message + (usesRelay ? " " + PublicProgramRelay.Shared.Detail : ""));
     }
 
     /// <summary>

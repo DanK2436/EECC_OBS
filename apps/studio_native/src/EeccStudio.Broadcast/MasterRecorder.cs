@@ -37,6 +37,9 @@ namespace EeccStudio.Broadcast
         private volatile bool _isRecording;
 
         public bool IsRecording => _isRecording;
+        public static string DefaultDirectory => Path.Combine(
+            Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Master_Recordings");
+
         public string? CurrentRecordingFilePath { get; private set; }
 
         /// <summary>Dernier message de ffmpeg (diagnostic).</summary>
@@ -63,7 +66,7 @@ namespace EeccStudio.Broadcast
             }
 
             var dir = string.IsNullOrWhiteSpace(config.OutputDirectory)
-                ? Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Master_Recordings")
+                ? DefaultDirectory
                 : config.OutputDirectory;
 
             Directory.CreateDirectory(dir);

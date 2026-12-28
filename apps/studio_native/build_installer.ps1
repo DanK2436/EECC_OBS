@@ -29,11 +29,16 @@ if ($LASTEXITCODE -ne 0) {
     exit 1
 }
 
+# ffmpeg (version figée) : téléchargé seulement s'il manque.
+& "$PSScriptRoot\installer\fetch-ffmpeg.ps1"
+
 # 3. Recherche du compilateur Inno Setup (ISCC.exe)
 Write-Host "`n[2/3] Recherche du compilateur Inno Setup..." -ForegroundColor Yellow
 $InnoCandidates = @(
     "C:\Program Files (x86)\Inno Setup 6\ISCC.exe",
     "C:\Program Files\Inno Setup 6\ISCC.exe",
+    "$env:USERPROFILE\develop\InnoSetup6\ISCC.exe",
+    "$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe",
     (Get-Command iscc -ErrorAction SilentlyContinue | Select-Object -ExpandProperty Source)
 )
 

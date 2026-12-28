@@ -170,7 +170,10 @@
             </ScrollViewer>
             <Border Grid.Row="1" Background="#0A0C0E" BorderBrush="#30363D" BorderThickness="1" CornerRadius="6" Margin="0,12,0,0" ClipToBounds="True">
                 <Grid>
-                    <Canvas x:Name="PreviewCanvas" Background="#10141A"/>
+                    <!-- Cadre 16:9 identique à l'image diffusée. -->
+                    <Viewbox Stretch="Uniform">
+                        <Canvas x:Name="PreviewCanvas" Width="960" Height="540" Background="#10141A" ClipToBounds="True"/>
+                    </Viewbox>
                     <Button Content="Rejouer l'entrée" Click="Replay_Click" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="8,3"
                             Background="#CC1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand" FontSize="11"/>
                 </Grid>

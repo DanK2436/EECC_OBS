@@ -49,9 +49,10 @@ public class FfmpegPipelineTests
 
     /// <summary>L'image devient bleue et le son démarre au même instant : ils doivent le rester dans le fichier.</summary>
     [SkippableTheory]
-    [InlineData(false)]
-    [InlineData(true)]   // encodeur matériel du PC (NVIDIA, Intel, AMD), sinon le processeur
-    public async Task Recording_KeepsPictureAndSoundTogether(bool hardware)
+    [InlineData(false, "mp4")]   // format utilisé par la régie
+    [InlineData(true, "mp4")]    // encodeur matériel du PC (NVIDIA, Intel, AMD), sinon le processeur
+    [InlineData(false, "mkv")]
+    public async Task Recording_KeepsPictureAndSoundTogether(bool hardware, string container)
     {
         var ffmpeg = Ffmpeg();
         Skip.If(ffmpeg == null, "ffmpeg absent.");
@@ -70,7 +71,7 @@ public class FfmpegPipelineTests
             {
                 OutputDirectory = directory,
                 FileNamePrefix = "synchro",
-                ContainerFormat = "mkv",
+                ContainerFormat = container,
                 TargetFps = 30,
                 VideoBitrateKbps = 2000,
                 UseHardwareEncoder = hardware,

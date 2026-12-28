@@ -240,14 +240,17 @@
 
                     <!-- Écran Vidéo Aperçu avec Overlays (Logo, Texte, Bande Déroulante OBS) -->
                     <Grid Grid.Row="1" Background="#0A0C0E">
-                        <Image x:Name="ImgPreviewVideo" Stretch="Uniform"/>
+                        <!-- Même cadre 16:9 que l'image diffusée : ce qu'on place ici est ce qui passe à l'antenne. -->
+                        <Viewbox Stretch="Uniform">
+                        <Grid x:Name="StagePreview" Width="960" Height="540" Background="#000000" ClipToBounds="True">
+                        <Image x:Name="ImgPreviewVideo" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <!-- Ardoise si aucune image -->
                         <Grid x:Name="PanelPreviewSlate" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel HorizontalAlignment="Center">
-                                <TextBlock Text="Aperçu" FontSize="22" FontWeight="SemiBold" Foreground="#2FE06A" HorizontalAlignment="Center" Opacity="0.5"/>
-                                <TextBlock x:Name="TxtPreviewMain" Text="Aperçu Studio" FontSize="13" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                                <TextBlock x:Name="TxtPreviewSub" Text="Aucun signal vidéo" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
-                                <TextBlock x:Name="TxtPreviewEmpty" Text="" FontSize="10" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                <TextBlock Text="Aperçu" FontSize="44" FontWeight="SemiBold" Foreground="#2FE06A" HorizontalAlignment="Center" Opacity="0.5"/>
+                                <TextBlock x:Name="TxtPreviewMain" Text="Aperçu Studio" FontSize="26" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                <TextBlock x:Name="TxtPreviewSub" Text="Aucun signal vidéo" FontSize="22" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtPreviewEmpty" Text="" FontSize="20" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Grid>
 
@@ -264,6 +267,9 @@
                                 <TextBlock x:Name="TxtPreviewTicker"/>
                             </Canvas>
                         </Border>
+                        <Canvas x:Name="CanvasPreviewSelection" IsHitTestVisible="False"/>
+                        </Grid>
+                        </Viewbox>
                     </Grid>
 
                     <!-- Pied de scène Aperçu -->
@@ -360,15 +366,17 @@
 
                     <!-- Écran Vidéo Programme avec Overlays (Logo, Texte, Bande Déroulante OBS) -->
                     <Grid Grid.Row="1" Background="#0A0C0E">
-                        <Image x:Name="ImgProgramMix" Stretch="Uniform" Opacity="0"/>
-                        <Image x:Name="ImgProgramVideo" Stretch="Uniform"/>
+                        <Viewbox Stretch="Uniform">
+                        <Grid x:Name="StageProgram" Width="960" Height="540" Background="#000000" ClipToBounds="True">
+                        <Image x:Name="ImgProgramMix" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center" Opacity="0"/>
+                        <Image x:Name="ImgProgramVideo" Stretch="UniformToFill" HorizontalAlignment="Center" VerticalAlignment="Center"/>
                         <!-- Ardoise si aucune image -->
                         <Grid x:Name="PanelProgramSlate" HorizontalAlignment="Center" VerticalAlignment="Center">
                             <StackPanel HorizontalAlignment="Center">
-                                <TextBlock Text="Programme" FontSize="22" FontWeight="SemiBold" Foreground="#E03232" HorizontalAlignment="Center" Opacity="0.5"/>
-                                <TextBlock x:Name="TxtProgramMain" Text="Image diffusée" FontSize="13" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
-                                <TextBlock x:Name="TxtProgramSub" Text="Ce que voient les fidèles" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
-                                <TextBlock x:Name="TxtProgramEmpty" Text="" FontSize="10" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                <TextBlock Text="Programme" FontSize="44" FontWeight="SemiBold" Foreground="#E03232" HorizontalAlignment="Center" Opacity="0.5"/>
+                                <TextBlock x:Name="TxtProgramMain" Text="Image diffusée" FontSize="26" Foreground="{StaticResource ObsTextPrimary}" HorizontalAlignment="Center" Margin="0,4,0,0"/>
+                                <TextBlock x:Name="TxtProgramSub" Text="Ce que voient les fidèles" FontSize="22" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Center"/>
+                                <TextBlock x:Name="TxtProgramEmpty" Text="" FontSize="20" Foreground="#E03232" HorizontalAlignment="Center" Margin="0,4,0,0"/>
                             </StackPanel>
                         </Grid>
 
@@ -385,6 +393,9 @@
                                 <TextBlock x:Name="TxtProgramTicker"/>
                             </Canvas>
                         </Border>
+                        <Canvas x:Name="CanvasProgramSelection" IsHitTestVisible="False"/>
+                        </Grid>
+                        </Viewbox>
                     </Grid>
 
                     <!-- Pied de scène Programme -->

@@ -41,6 +41,12 @@ namespace EeccStudio
         private readonly StudioUndoStack _undo = new();
         private readonly OverlayPlayback _previewOverlays = new();
         private readonly OverlayPlayback _programOverlays = new();
+        // Ce qui est à l'antenne : une copie prise à la transition, pour que les retouches
+        // faites dans l'aperçu ne partent pas en direct avant qu'on les envoie.
+        private List<StudioSource> _onAir = [];
+        private StudioScene? _onAirScene;
+        private PreviewEditor? _previewEditor;
+        private PreviewEditor? _programEditor;
         private StudioSource? _copiedSource;
         private string _profileName = "Culte Dominical EECC";
         private string _collectionName = "Production Culte EECC";
@@ -121,9 +127,9 @@ namespace EeccStudio
             // Contrôle à distance des Overlays Graphiques (Stream Deck / Companion / OBS WebSocket v5)
             _obsWebSocketServer.OnToggleLowerThird = (visible, speaker, title) => Dispatcher.Invoke(() =>
             {
-                foreach (var scene in new[] { _previewScene, _programScene }.Where(scene => scene != null).Distinct())
+                foreach (var sources in LiveAndPreviewSources())
                 {
-                    var source = scene!.Sources.FirstOrDefault(item => item.Type is SourceType.Text or SourceType.BibleVerse);
+                    var source = sources.FirstOrDefault(item => item.Type is SourceType.Text or SourceType.BibleVerse);
                     if (source == null)
                         continue;
                     source.IsVisible = visible;
@@ -133,13 +139,14 @@ namespace EeccStudio
                         source.SecondaryText = title;
                 }
                 ApplyOverlaysFromScene();
+                PaintProgramOverlays();
             });
 
             _obsWebSocketServer.OnToggleTicker = (enabled, text) => Dispatcher.Invoke(() =>
             {
-                foreach (var scene in new[] { _previewScene, _programScene }.Where(scene => scene != null).Distinct())
+                foreach (var sources in LiveAndPreviewSources())
                 {
-                    var source = scene!.Sources.FirstOrDefault(item => item.Type == SourceType.ScrollingTicker);
+                    var source = sources.FirstOrDefault(item => item.Type == SourceType.ScrollingTicker);
                     if (source == null)
                         continue;
                     source.IsVisible = enabled;
@@ -147,6 +154,7 @@ namespace EeccStudio
                         source.TextContent = text;
                 }
                 ApplyOverlaysFromScene();
+                PaintProgramOverlays();
             });
 
             _obsWebSocketServer.OnSlideShowNext = () => Dispatcher.Invoke(() =>
@@ -257,6 +265,9 @@ namespace EeccStudio
                     Path.Combine(AppContext.BaseDirectory, "startup.ready"),
                     DateTime.UtcNow.ToString("o"));
                 App.WriteLog("MainWindow loaded");
+                _previewEditor = CreateEditor(StagePreview, CanvasPreviewSelection, () => _previewScene, () => _uiLocked);
+                // Sans Mode Studio, seul l'écran Programme est visible : on y place les images.
+                _programEditor = CreateEditor(StageProgram, CanvasProgramSelection, () => _programScene, () => _uiLocked || _isStudioMode);
                 CanvasPreviewGraphics.SizeChanged += (_, _) => PaintPreviewOverlays();
                 CanvasProgramGraphics.SizeChanged += (_, _) => PaintProgramOverlays();
                 _cameraServer.DecorateOnAirFrame = ProgramGraphicStamp.Apply;
@@ -313,6 +324,13 @@ namespace EeccStudio
                 var d = _cameraServer.StreamingDuration;
                 var clock = $"{d.Hours:D2}:{d.Minutes:D2}:{d.Seconds:D2}";
                 TxtStatusLive.Text = $"Direct {clock}";
+                // Qualité réellement envoyée à EECC TV, ou alerte si la connexion ne suit plus.
+                var relay = EeccStudio.Broadcast.PublicProgramRelay.Shared;
+                if (EeccTvCatalog.IsLiveAnnounced)
+                    TxtStatusLive.Text += relay.IsHealthy
+                        ? $" · EECC TV en {relay.Quality.Height}p"
+                        : " · EECC TV : connexion trop lente ou coupée";
+                TxtStatusLive.ToolTip = relay.Detail;
                 TxtStatusLive.Foreground = Brushes.White;
                 StatusLiveDot.Foreground = liveBrush;
                 TxtProgramDetails.Text = clock;
@@ -485,11 +503,21 @@ namespace EeccStudio
                 _previewScene = selected;
                 ListSources.ItemsSource = selected.Sources;
                 UpdatePreviewDisplay();
+                if (!_isStudioMode)
+                {
+                    _programScene = selected;
+                    UpdateProgramDisplay();
+                    _ = PushTalliesAsync();
+                }
             }
         }
 
         private void ListSources_SelectionChanged(object sender, SelectionChangedEventArgs e)
         {
+            _previewEditor?.Select(ListSources.SelectedItem as StudioSource);
+            _programEditor?.Select(_isStudioMode ? null : ListSources.SelectedItem as StudioSource);
+            if (ListSources.SelectedItem is StudioSource graphic && GraphicPlacement.IsGraphic(graphic))
+                TxtPreviewOverlay.Text = "Glisser : déplacer · Coin bleu ou molette : taille · Suppr : retirer · Coupure ou Fondu : à l'antenne";
             if (ListSources.SelectedItem is StudioSource src)
             {
                 var slot = SlotFromSource(src);
@@ -551,7 +579,7 @@ namespace EeccStudio
                 var first = _previewScene.Sources[0];
                 var second = _previewScene.Sources.Count > 1 ? _previewScene.Sources[1].Name : "Média";
                 TxtPreviewSub.Text = $"Source : {first.Name} + {second}";
-                TxtPreviewOverlay.Text = $"[ {first.Name} ]";
+                TxtPreviewOverlay.Text = $"[ {first.Name} ]  ·  Glissez une image ici depuis vos dossiers";
             }
             PaintPreviewOverlays();
         }
@@ -865,8 +893,9 @@ namespace EeccStudio
                 var index = selected.Sources.IndexOf(src);
                 selected.Sources.RemoveAt(index);
                 Remember("Supprimer la source",
-                    () => selected.Sources.Insert(Math.Min(index, selected.Sources.Count), src),
-                    () => selected.Sources.Remove(src));
+                    () => { selected.Sources.Insert(Math.Min(index, selected.Sources.Count), src); RepaintScenes(); },
+                    () => { selected.Sources.Remove(src); RepaintScenes(); });
+                RepaintScenes();
             }
         }
 
@@ -879,6 +908,7 @@ namespace EeccStudio
             if (_previewScene == null) return;
             _programScene = _previewScene;
             _selectedProgramSlot = _selectedPreviewSlot;
+            TakeOnAir(_programScene);
             UpdateProgramDisplay();
             _ = PushTalliesAsync();
         }
@@ -927,6 +957,7 @@ namespace EeccStudio
                 ImgProgramVideo.BeginAnimation(UIElement.OpacityProperty, fadeAnim);
             }
 
+            TakeOnAir(_previewScene);
             UpdateProgramDisplay();
             _ = PushTalliesAsync();
         }
@@ -998,16 +1029,13 @@ namespace EeccStudio
         {
             if (!_cameraServer.IsRecording)
             {
-                var videoDir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Enregistrements");
-                Directory.CreateDirectory(videoDir);
-                var filename = $"EECC_Culte_{DateTime.Now:yyyyMMdd_HHmmss}.mp4";
-                var fullPath = Path.Combine(videoDir, filename);
-
                 // Enregistrement maître local haute fidélité NVMe
                 var config = new MasterRecordConfig
                 {
                     FileNamePrefix = $"EECC_Culte_{_cameraServer.ChurchName.Replace(' ', '_')}",
-                    ContainerFormat = "mkv",
+                    // MP4 + son AAC : lu par tous les lecteurs (le lecteur Windows ne lisait pas le
+                    // son PCM des anciens .mkv). Fragmenté : reste lisible après une coupure.
+                    ContainerFormat = "mp4",
                     TargetFps = 30, // cadence des caméras
                     VideoBitrateKbps = 12000, // 1080p très net, environ 5 Go par heure
                     UseHardwareEncoder = true
@@ -1019,8 +1047,6 @@ namespace EeccStudio
                     () => _cameraServer.OnAirFrameBytes,
                     frames => _audioEngine?.RenderMaster(frames) ?? Array.Empty<byte>());
                 _audioEngine?.IsoRecorder.StartRecording();
-                File.WriteAllText(fullPath, $"EECC Studio Master Broadcast Recording\nCulte: {_cameraServer.ProgramTitle}\nDate: {DateTime.Now}\nÉglise: {_cameraServer.ChurchName}\n");
-
                 _cameraServer.StartRecording();
                 BtnToggleRecord.Content = "Arrêter l'enregistrement";
                 BtnToggleRecord.Foreground = (Brush)new BrushConverter().ConvertFrom("#E03232");
@@ -1042,12 +1068,14 @@ namespace EeccStudio
                 TxtRecBadge.Foreground = (Brush)new BrushConverter().ConvertFrom("#8B949E");
 
                 var masterPath = _masterRecorder?.CurrentRecordingFilePath;
-                if (!string.IsNullOrWhiteSpace(masterPath) && File.Exists(masterPath))
-                {
-                    _offlineSyncQueue?.Enqueue(masterPath, StorageTargetType.CloudflareR2, "eecc-masters", Path.GetFileName(masterPath), UploadPriority.Low);
-                }
-
-                MessageBox.Show("Enregistrement vidéo sauvegardé avec succès et placé dans la file d'attente de synchronisation cloud !", "Enregistrement Terminé", MessageBoxButton.OK, MessageBoxImage.Information);
+                var saved = !string.IsNullOrWhiteSpace(masterPath) && File.Exists(masterPath) && new FileInfo(masterPath).Length > 0;
+                MessageBox.Show(
+                    saved
+                        ? $"Enregistrement sauvegardé sur ce PC :\n{masterPath}\n\nMenu Fichier → Afficher les enregistrements pour ouvrir le dossier."
+                        : "L'enregistrement n'a pas été écrit. " + (_masterRecorder?.LastFfmpegMessage ?? ""),
+                    "Enregistrement",
+                    MessageBoxButton.OK,
+                    saved ? MessageBoxImage.Information : MessageBoxImage.Warning);
             }
         }
 
@@ -1055,6 +1083,12 @@ namespace EeccStudio
         {
             _isStudioMode = !_isStudioMode;
             MenuStudioModeToggle.IsChecked = _isStudioMode;
+            _programEditor?.Select(null);
+            if (!_isStudioMode && _previewScene != null)
+            {
+                _programScene = _previewScene;
+                UpdateProgramDisplay();
+            }
 
             if (_isStudioMode)
             {
@@ -1231,9 +1265,10 @@ namespace EeccStudio
 
         private void MenuShowRecordings_Click(object sender, RoutedEventArgs e)
         {
-            var dir = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.MyVideos), "EECC_Enregistrements");
+            // Le dossier où les enregistrements sont réellement écrits.
+            var dir = MasterRecorder.DefaultDirectory;
             Directory.CreateDirectory(dir);
-            Process.Start("explorer.exe", dir);
+            Process.Start("explorer.exe", $"\"{dir}\"");
         }
 
         private void MenuRemux_Click(object sender, RoutedEventArgs e)
@@ -1261,8 +1296,13 @@ namespace EeccStudio
             start.ArgumentList.Add("-y");
             start.ArgumentList.Add("-i");
             start.ArgumentList.Add(dialog.FileName);
-            start.ArgumentList.Add("-c");
+            start.ArgumentList.Add("-c:v");
             start.ArgumentList.Add("copy");
+            // Le son PCM des anciens enregistrements est converti en AAC pour être lu partout.
+            start.ArgumentList.Add("-c:a");
+            start.ArgumentList.Add("aac");
+            start.ArgumentList.Add("-b:a");
+            start.ArgumentList.Add("192k");
             start.ArgumentList.Add(output);
             using var process = Process.Start(start);
             process?.WaitForExit(120_000);
@@ -1327,10 +1367,17 @@ namespace EeccStudio
 
         private void ApplyOverlaysFromScene()
         {
+            RepaintScenes();
+            ListSources.Items.Refresh();
+        }
+
+        private void RepaintScenes()
+        {
             PaintPreviewOverlays();
             if (!_isStudioMode)
                 PaintProgramOverlays();
-            ListSources.Items.Refresh();
+            _previewEditor?.Refresh();
+            _programEditor?.Refresh();
         }
 
         private void PaintPreviewOverlays()
@@ -1345,8 +1392,65 @@ namespace EeccStudio
             var scene = _programScene ?? _previewScene;
             if (scene == null)
                 return;
-            _programOverlays.Paint(CanvasProgramGraphics, scene.Sources);
-            ProgramGraphicStamp.Use(scene.Sources, CanvasProgramGraphics.ActualHeight);
+            if (!_isStudioMode || !ReferenceEquals(scene, _onAirScene))
+                TakeOnAir(scene);
+            _programOverlays.Paint(CanvasProgramGraphics, _onAir);
+            ProgramGraphicStamp.Use(_onAir, CanvasProgramGraphics.ActualHeight);
+        }
+
+        private void TakeOnAir(StudioScene? scene)
+        {
+            if (scene == null)
+                return;
+            foreach (var source in scene.Sources.Where(GraphicPlacement.IsGraphic))
+                GraphicPlacement.Ensure(source);
+            _onAirScene = scene;
+            _onAir = scene.Sources.Select(source => source.Clone(newId: false)).ToList();
+        }
+
+        private IEnumerable<IEnumerable<StudioSource>> LiveAndPreviewSources()
+        {
+            foreach (var scene in new[] { _previewScene, _programScene }.Where(scene => scene != null).Distinct())
+                yield return scene!.Sources;
+            yield return _onAir;
+        }
+
+        private PreviewEditor CreateEditor(FrameworkElement stage, Canvas outline, Func<StudioScene?> scene, Func<bool> locked)
+        {
+            var editor = new PreviewEditor(stage, outline, scene, locked);
+            editor.Selected += source =>
+            {
+                if (source != null && ListSources.Items.Contains(source))
+                    ListSources.SelectedItem = source;
+                else if (source == null)
+                    ListSources.SelectedItem = null;
+                stage.Focus();
+            };
+            editor.Redraw += RepaintScenes;
+            editor.Changed += (label, undo, redo) => Remember(label, undo, redo);
+            editor.ImageDropped += source =>
+            {
+                var target = scene();
+                if (target == null)
+                    return;
+                target.Sources.Add(source);
+                Remember("Ajouter une image",
+                    () => { target.Sources.Remove(source); RepaintScenes(); },
+                    () => { target.Sources.Add(source); RepaintScenes(); });
+                RepaintScenes();
+                ListSources.SelectedItem = source;
+                editor.Select(source);
+            };
+            return editor;
+        }
+
+        /// <summary>Retire l'image ou le texte sélectionné (touche Suppr).</summary>
+        private bool RemoveSelectedGraphic()
+        {
+            if (_uiLocked || ListSources.SelectedItem is not StudioSource source || !GraphicPlacement.IsGraphic(source))
+                return false;
+            BtnRemoveSource_Click(this, new RoutedEventArgs());
+            return true;
         }
 
         private bool _uiLocked;
@@ -1850,6 +1954,7 @@ namespace EeccStudio
         {
             if (!_undo.TryUndo())
                 return;
+            RepaintScenes();
             ListSources.Items.Refresh();
             PersistCollection();
         }
@@ -1858,6 +1963,7 @@ namespace EeccStudio
         {
             if (!_undo.TryRedo())
                 return;
+            RepaintScenes();
             ListSources.Items.Refresh();
             PersistCollection();
         }
@@ -1947,6 +2053,11 @@ namespace EeccStudio
         {
             if (Keyboard.FocusedElement is TextBox)
                 return;
+            if (e.Key == Key.Delete && Keyboard.Modifiers == ModifierKeys.None && RemoveSelectedGraphic())
+            {
+                e.Handled = true;
+                return;
+            }
             // F10 arrive comme touche « système » : on lit la vraie touche.
             var key = e.Key == Key.System ? e.SystemKey : e.Key;
             var mods = Keyboard.Modifiers;

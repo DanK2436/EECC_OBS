@@ -149,9 +149,9 @@ public static class ProgramGraphicStamp
             canvas.SetClip(clipRect);
         }
 
-        var points = OverlayGeometry.Build(shape.GeometryKind, w, h, shape.CornerRadius, shape.SkewDeg);
+        var points = OverlayGeometry.Build(shape.GeometryKind, w, h, shape.CornerRadius, shape.SkewDeg, isImage);
         using var path = new GraphicsPath();
-        path.AddPolygon(points.Select(p => new PointF((float)p.X, (float)p.Y)).ToArray());
+        path.AddPolygon(ToPoints(points));
         path.CloseFigure();
 
         if (!isImage || style.Shadow == OverlayShadow.Soft || style.Shadow == OverlayShadow.Hard)
@@ -178,7 +178,8 @@ public static class ProgramGraphicStamp
         }
 
         if (style.AccentBar != AccentBarSide.None)
-            DrawAccentBars(canvas, style, w, h, alpha);
+            DrawAccentBars(canvas, style, shape, points, alpha);
+        DrawOrnaments(canvas, style, shape, w, h, alpha);
 
         DrawText(canvas, source, style, shape, state, entry.Since, now, w, h, alpha, isTicker);
 
@@ -243,22 +244,28 @@ public static class ProgramGraphicStamp
         }
     }
 
-    private static void DrawAccentBars(Graphics canvas, GraphicStylePreset style, float w, float h, float alpha)
+    private static void DrawAccentBars(Graphics canvas, GraphicStylePreset style, GraphicShapePreset shape,
+        OverlayPoint[] outline, float alpha)
     {
         using var brush = new SolidBrush(WithAlpha(Hex(style.AccentHex), alpha));
-        var a = (float)Math.Max(1, style.AccentWidth);
-        switch (style.AccentBar)
+        foreach (var strip in OverlayGeometry.AccentStrips(shape.GeometryKind, outline, style.AccentBar, Math.Max(1, style.AccentWidth)))
+            canvas.FillPolygon(brush, ToPoints(strip));
+    }
+
+    private static void DrawOrnaments(Graphics canvas, GraphicStylePreset style, GraphicShapePreset shape, float w, float h, float alpha)
+    {
+        using var brush = new SolidBrush(WithAlpha(Hex(style.AccentHex), alpha));
+        foreach (var ornament in OverlayGeometry.Ornaments(shape.GeometryKind, w, h))
         {
-            case AccentBarSide.Left: canvas.FillRectangle(brush, 0, 0, a, h); break;
-            case AccentBarSide.Right: canvas.FillRectangle(brush, w - a, 0, a, h); break;
-            case AccentBarSide.Top: canvas.FillRectangle(brush, 0, 0, w, a); break;
-            case AccentBarSide.Bottom: canvas.FillRectangle(brush, 0, h - a, w, a); break;
-            case AccentBarSide.TopBottom:
-                canvas.FillRectangle(brush, 0, 0, w, a);
-                canvas.FillRectangle(brush, 0, h - a, w, a);
-                break;
+            using var path = new GraphicsPath(FillMode.Alternate);
+            foreach (var contour in ornament)
+                path.AddPolygon(ToPoints(contour));
+            canvas.FillPath(brush, path);
         }
     }
+
+    private static PointF[] ToPoints(OverlayPoint[] points) =>
+        points.Select(p => new PointF((float)p.X, (float)p.Y)).ToArray();
 
     private static void DrawText(Graphics canvas, StudioSource source, GraphicStylePreset style, GraphicShapePreset shape,
         OverlayMotionState state, long since, long now, float w, float h, float alpha, bool isTicker)
@@ -299,7 +306,7 @@ public static class ProgramGraphicStamp
         }
 
         var area = new RectangleF((float)il, (float)it, Math.Max(8f, w - (float)(il + ir)), Math.Max(8f, h - (float)(it + ib)));
-        var align = style.CenterText ? StringAlignment.Center : StringAlignment.Near;
+        var align = style.CenterText || OverlayGeometry.CentersText(shape.GeometryKind, w, h) ? StringAlignment.Center : StringAlignment.Near;
         using var format = new StringFormat { Alignment = align, LineAlignment = StringAlignment.Near, Trimming = StringTrimming.EllipsisWord };
 
         var secondary = source.SecondaryText ?? "";

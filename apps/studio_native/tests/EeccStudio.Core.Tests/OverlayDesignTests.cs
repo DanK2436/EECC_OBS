@@ -1,3 +1,4 @@
+using System.Linq;
 using System.Text;
 using EeccStudio.Core.Bible;
 using EeccStudio.Core.Graphics;
@@ -151,6 +152,57 @@ namespace EeccStudio.Core.Tests
                     Assert.InRange(p.Y, -0.5, h + 0.5);
                 }
             }
+        }
+
+        [Theory]
+        [InlineData(600, 90)]   // bandeau
+        [InlineData(120, 120)]  // badge
+        [InlineData(90, 200)]   // boîte haute
+        public void Outlines_Ornaments_AndAccents_StayInsideTheBox(double w, double h)
+        {
+            foreach (var kind in OverlayGeometry.Kinds)
+            {
+                var outline = OverlayGeometry.Build(kind, w, h, 14, 14);
+                var all = outline
+                    .Concat(OverlayGeometry.Ornaments(kind, w, h).SelectMany(o => o).SelectMany(c => c))
+                    .Concat(OverlayGeometry.AccentStrips(kind, outline, AccentBarSide.Left, 6).SelectMany(s => s))
+                    .Concat(OverlayGeometry.AccentStrips(kind, outline, AccentBarSide.TopBottom, 6).SelectMany(s => s));
+                foreach (var p in all)
+                {
+                    Assert.True(p.X >= -0.5 && p.X <= w + 0.5 && p.Y >= -0.5 && p.Y <= h + 0.5, $"{kind} {w}x{h} : {p}");
+                }
+            }
+        }
+
+        [Theory]
+        [InlineData(400, 80)]
+        [InlineData(900, 80)]
+        public void Medallion_KeepsItsShape_WhateverTheWidth(double w, double h)
+        {
+            var ring = OverlayGeometry.Ornaments("Star", w, h)[0][0];
+            var width = ring.Max(p => p.X) - ring.Min(p => p.X);
+            var height = ring.Max(p => p.Y) - ring.Min(p => p.Y);
+            Assert.Equal(width, height, 3);
+            Assert.True(ring.Max(p => p.X) <= h);
+            Assert.True(OverlayGeometry.Insets("Star", w, h).Left >= h);
+        }
+
+        [Fact]
+        public void PictureFrame_FillsTheWholeBox_WithoutOrnament()
+        {
+            var heart = OverlayGeometry.Build("Heart", 400, 100, picture: true);
+            Assert.True(heart.Max(p => p.X) - heart.Min(p => p.X) > 300);
+            Assert.Empty(OverlayGeometry.Ornaments("Heart", 400, 100, picture: true));
+        }
+
+        [Fact]
+        public void LeftAccent_FollowsASlantedEdge()
+        {
+            var outline = OverlayGeometry.Build("Parallelogram", 400, 100, skewDeg: 20);
+            var strip = Assert.Single(OverlayGeometry.AccentStrips("Parallelogram", outline, AccentBarSide.Left, 5));
+            var top = strip.Where(p => p.Y < 1).Min(p => p.X);
+            var bottom = strip.Where(p => p.Y > 99).Min(p => p.X);
+            Assert.True(top - bottom > 30, $"haut {top}, bas {bottom}");
         }
 
         [Fact]

@@ -169,7 +169,7 @@ public sealed class OverlayPlayback
             var isImage = source.Type == SourceType.Image;
             var isTicker = source.Type == SourceType.ScrollingTicker;
 
-            var polygon = OverlayGeometry.Build(shape.GeometryKind, w, h, shape.CornerRadius, shape.SkewDeg);
+            var polygon = OverlayGeometry.Build(shape.GeometryKind, w, h, shape.CornerRadius, shape.SkewDeg, isImage);
             var geometry = ToGeometry(polygon);
 
             var scale = new ScaleTransform(1, 1);
@@ -213,8 +213,14 @@ public sealed class OverlayPlayback
             };
             inner.Children.Add(path);
 
-            if (!isImage && style.AccentBar != AccentBarSide.None)
-                inner.Children.Add(AccentBars(style, w, h));
+            if (!isImage)
+            {
+                var accent = new SolidColorBrush(Hex(style.AccentHex));
+                foreach (var strip in OverlayGeometry.AccentStrips(shape.GeometryKind, polygon, style.AccentBar, Math.Max(1, style.AccentWidth)))
+                    inner.Children.Add(new System.Windows.Shapes.Path { Data = ToGeometry(strip), Fill = accent });
+                foreach (var ornament in OverlayGeometry.Ornaments(shape.GeometryKind, w, h))
+                    inner.Children.Add(new System.Windows.Shapes.Path { Data = ToGeometry(ornament), Fill = accent });
+            }
 
             if (isImage)
             {
@@ -249,7 +255,7 @@ public sealed class OverlayPlayback
                 FontWeight = style.Bold ? FontWeights.Bold : FontWeights.Normal,
                 FontStyle = style.Italic ? FontStyles.Italic : FontStyles.Normal,
                 Foreground = new SolidColorBrush(Hex(style.TextHex)),
-                TextAlignment = style.CenterText ? TextAlignment.Center : TextAlignment.Left,
+                TextAlignment = style.CenterText || OverlayGeometry.CentersText(shape.GeometryKind, w, h) ? TextAlignment.Center : TextAlignment.Left,
                 VerticalAlignment = VerticalAlignment.Center,
                 TextWrapping = isTicker ? TextWrapping.NoWrap : TextWrapping.Wrap,
                 TextTrimming = isTicker ? TextTrimming.None : TextTrimming.CharacterEllipsis,
@@ -417,42 +423,21 @@ public sealed class OverlayPlayback
         return string.IsNullOrWhiteSpace(text) ? source.Name : text;
     }
 
-    private static Geometry ToGeometry(OverlayPoint[] points)
+    /// <summary>Un ou plusieurs contours, remplis en pair-impair (un anneau = deux cercles).</summary>
+    private static Geometry ToGeometry(params OverlayPoint[][] contours)
     {
-        var geo = new StreamGeometry();
+        var geo = new StreamGeometry { FillRule = FillRule.EvenOdd };
         using (var ctx = geo.Open())
         {
-            ctx.BeginFigure(new Point(points[0].X, points[0].Y), true, true);
-            for (var i = 1; i < points.Length; i++)
-                ctx.LineTo(new Point(points[i].X, points[i].Y), true, true);
+            foreach (var points in contours)
+            {
+                ctx.BeginFigure(new Point(points[0].X, points[0].Y), true, true);
+                for (var i = 1; i < points.Length; i++)
+                    ctx.LineTo(new Point(points[i].X, points[i].Y), true, true);
+            }
         }
         geo.Freeze();
         return geo;
-    }
-
-    private static UIElement AccentBars(GraphicStylePreset style, double w, double h)
-    {
-        var bars = new Canvas { Width = w, Height = h, IsHitTestVisible = false };
-        var brush = new SolidColorBrush(Hex(style.AccentHex));
-        var a = Math.Max(1, style.AccentWidth);
-
-        void Bar(double x, double y, double bw, double bh)
-        {
-            var rect = new Rectangle { Width = bw, Height = bh, Fill = brush };
-            Canvas.SetLeft(rect, x);
-            Canvas.SetTop(rect, y);
-            bars.Children.Add(rect);
-        }
-
-        switch (style.AccentBar)
-        {
-            case AccentBarSide.Left: Bar(0, 0, a, h); break;
-            case AccentBarSide.Right: Bar(w - a, 0, a, h); break;
-            case AccentBarSide.Top: Bar(0, 0, w, a); break;
-            case AccentBarSide.Bottom: Bar(0, h - a, w, a); break;
-            case AccentBarSide.TopBottom: Bar(0, 0, w, a); Bar(0, h - a, w, a); break;
-        }
-        return bars;
     }
 
     private static Effect? ShadowFor(GraphicStylePreset style, bool isImage) => style.Shadow switch

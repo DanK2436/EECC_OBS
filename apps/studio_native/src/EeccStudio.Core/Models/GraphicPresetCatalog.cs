@@ -549,15 +549,15 @@ namespace EeccStudio.Core.Models
                 MakeShape("pro_wave", "Vague", "★ Pro · Moderne", "WaveBottom", 0, 0, true),
                 MakeShape("pro_hexagon", "Hexagone", "★ Pro · Géométrie", "Hexagon", 0, 0, true),
                 MakeShape("pro_octagon", "Octogone", "★ Pro · Géométrie", "Octagon", 0, 0, true),
-                MakeShape("pro_diamond", "Losange", "★ Pro · Géométrie", "Diamond", 0, 0, true),
-                MakeShape("pro_triangle", "Triangle", "★ Pro · Géométrie", "Triangle", 0, 0, true),
-                MakeShape("pro_pentagon", "Pentagone", "★ Pro · Géométrie", "Pentagon", 0, 0, true),
-                MakeShape("pro_shield", "Écusson", "★ Pro · Emblèmes", "Shield", 0, 0, true),
-                MakeShape("pro_star", "Étoile", "★ Pro · Emblèmes", "Star", 0, 0, true),
-                MakeShape("pro_star6", "Étoile à 6 branches", "★ Pro · Emblèmes", "Star6", 0, 0, true),
+                MakeShape("pro_diamond", "Cartouche losange", "★ Pro · Géométrie", "Diamond", 0, 0, true),
+                MakeShape("pro_triangle", "Médaillon triangle", "★ Pro · Géométrie", "Triangle", 0, 0, true),
+                MakeShape("pro_pentagon", "Médaillon pentagone", "★ Pro · Géométrie", "Pentagon", 0, 0, true),
+                MakeShape("pro_shield", "Cartouche écusson", "★ Pro · Emblèmes", "Shield", 0, 0, true),
+                MakeShape("pro_star", "Médaillon étoile", "★ Pro · Emblèmes", "Star", 0, 0, true),
+                MakeShape("pro_star6", "Médaillon étoile à 6 branches", "★ Pro · Emblèmes", "Star6", 0, 0, true),
                 MakeShape("pro_arch", "Arche", "★ Pro · Culte", "Arch", 0, 0, true),
-                MakeShape("pro_cross", "Croix", "★ Pro · Culte", "Cross", 0, 0, true),
-                MakeShape("pro_heart", "Cœur", "★ Pro · Culte", "Heart", 0, 0, true),
+                MakeShape("pro_cross", "Médaillon croix", "★ Pro · Culte", "Cross", 0, 0, true),
+                MakeShape("pro_heart", "Médaillon cœur", "★ Pro · Culte", "Heart", 0, 0, true),
             };
 
             // Grand catalogue : proportions et arrondis variés pour chaque découpe réglable.

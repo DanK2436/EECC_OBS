@@ -1,6 +1,7 @@
 using System;
 using System.Collections.Generic;
 using System.Globalization;
+using System.Linq;
 using EeccStudio.Core.Models;
 
 namespace EeccStudio.Core.Graphics
@@ -296,6 +297,10 @@ namespace EeccStudio.Core.Graphics
     /// <summary>
     /// Découpes des habillages, sous forme de polygones (les courbes sont approchées
     /// finement). Le même contour sert à l'aperçu et à l'antenne.
+    /// Les pointes, biseaux et échancrures suivent la HAUTEUR : un bandeau large garde
+    /// les mêmes formes qu'un petit, sans être étiré. Les emblèmes (étoile, cœur, croix…)
+    /// deviennent un médaillon suivi d'un bandeau (ou un badge sur une boîte carrée),
+    /// sauf sur une image qu'ils encadrent.
     /// </summary>
     public static class OverlayGeometry
     {
@@ -308,10 +313,51 @@ namespace EeccStudio.Core.Graphics
             "Cross", "Heart",
         ];
 
-        public static OverlayPoint[] Build(string? kind, double w, double h, double radius = 0, double skewDeg = 0)
+        /// <summary>Boîte au moins aussi large (× hauteur) pour placer un médaillon et un bandeau.</summary>
+        private const double BannerRatio = 1.6;
+
+        /// <summary>Haut et bas du bandeau qui suit un médaillon, en fraction de la hauteur.</summary>
+        private const double BandTop = 0.1;
+        private const double BandBottom = 0.9;
+
+        /// <summary>Formes symboliques : elles ne sont jamais étirées derrière un texte.</summary>
+        public static bool IsEmblem(string? kind) =>
+            kind is "Star" or "Star6" or "Cross" or "Heart" or "Triangle" or "Pentagon" or "Diamond" or "Shield";
+
+        private static bool IsBadgeBanner(string? kind, double w, double h) => IsEmblem(kind) && w >= h * BannerRatio;
+
+        private static double BadgeWidth(string? kind, double h) => kind == "Shield" ? h * 0.86 : h;
+
+        /// <summary>Un emblème sur une boîte carrée ou haute : texte centré sous le motif.</summary>
+        public static bool CentersText(string? kind, double w, double h) => IsEmblem(kind) && !IsBadgeBanner(kind, w, h);
+
+        /// <param name="picture">La forme encadre une image : l'emblème remplit alors toute la boîte.</param>
+        public static OverlayPoint[] Build(string? kind, double w, double h, double radius = 0, double skewDeg = 0, bool picture = false)
         {
             if (w < 2 || h < 2)
                 return [new(0, 0), new(Math.Max(w, 1), 0), new(Math.Max(w, 1), Math.Max(h, 1)), new(0, Math.Max(h, 1))];
+
+            if (IsEmblem(kind))
+            {
+                if (picture)
+                    return Symbol(kind, w, h);
+                if (IsBadgeBanner(kind, w, h))
+                    return BadgeBanner(kind, w, h);
+                var side = Math.Min(w, h);
+                var width = kind is "Diamond" or "Shield" ? BadgeWidth(kind, side) : side;
+                OverlayPoint[] badge;
+                if (kind is "Diamond" or "Shield")
+                {
+                    badge = Symbol(kind, width, side);
+                }
+                else
+                {
+                    var disc = new List<OverlayPoint>(73);
+                    Arc(disc, side / 2, side / 2, side / 2, side / 2, 0, 360, 72);
+                    badge = disc.ToArray();
+                }
+                return Shift(badge, (w - width) / 2, (h - side) / 2);
+            }
 
             var pts = new List<OverlayPoint>(96);
             var m = Math.Min(w, h);
@@ -328,15 +374,14 @@ namespace EeccStudio.Core.Graphics
                     Arc(pts, w / 2, h / 2, w / 2, h / 2, 0, 360, 72);
                     break;
                 case "Squircle":
-                    for (var i = 0; i < 72; i++)
-                    {
-                        var a = i * Math.PI * 2 / 72;
-                        var c = Math.Cos(a);
-                        var s = Math.Sin(a);
-                        pts.Add(new(w / 2 + w / 2 * Math.Sign(c) * Math.Pow(Math.Abs(c), 0.5),
-                            h / 2 + h / 2 * Math.Sign(s) * Math.Pow(Math.Abs(s), 0.5)));
-                    }
+                {
+                    var k = Math.Min(h / 2, w / 2);
+                    SuperCorner(pts, k, k, k, 180);
+                    SuperCorner(pts, w - k, k, k, 270);
+                    SuperCorner(pts, w - k, h - k, k, 0);
+                    SuperCorner(pts, k, h - k, k, 90);
                     break;
+                }
                 case "Chamfer":
                 {
                     var c = Clamp(radius > 0 ? radius : 16, m * 0.4);
@@ -366,13 +411,13 @@ namespace EeccStudio.Core.Graphics
                 }
                 case "Trapezoid":
                 {
-                    var off = Clamp(radius > 0 ? radius : w * 0.08, w * 0.3);
+                    var off = Clamp(radius > 0 ? radius : h * 0.35, w * 0.3);
                     pts.AddRange([new(off, 0), new(w - off, 0), new(w, h), new(0, h)]);
                     break;
                 }
                 case "TrapezoidDown":
                 {
-                    var off = Clamp(radius > 0 ? radius : w * 0.08, w * 0.3);
+                    var off = Clamp(radius > 0 ? radius : h * 0.35, w * 0.3);
                     pts.AddRange([new(0, 0), new(w, 0), new(w - off, h), new(off, h)]);
                     break;
                 }
@@ -432,7 +477,7 @@ namespace EeccStudio.Core.Graphics
                 }
                 case "Speech":
                 {
-                    var tail = Clamp(h * 0.22, 26);
+                    var tail = SpeechTail(h);
                     var body = h - tail;
                     var r = Clamp(radius > 0 ? radius : 14, Math.Min(w, body) / 2);
                     Arc(pts, r, r, r, r, 180, 270, 8);
@@ -457,12 +502,40 @@ namespace EeccStudio.Core.Graphics
                     break;
                 }
                 case "Hexagon":
-                    pts.AddRange([new(w * 0.25, 0), new(w * 0.75, 0), new(w, h * 0.5), new(w * 0.75, h), new(w * 0.25, h), new(0, h * 0.5)]);
+                {
+                    var off = Math.Min(h / 2, w * 0.25);
+                    pts.AddRange([new(off, 0), new(w - off, 0), new(w, h / 2), new(w - off, h), new(off, h), new(0, h / 2)]);
                     break;
+                }
                 case "Octagon":
-                    pts.AddRange([new(w * 0.29, 0), new(w * 0.71, 0), new(w, h * 0.29), new(w, h * 0.71),
-                        new(w * 0.71, h), new(w * 0.29, h), new(0, h * 0.71), new(0, h * 0.29)]);
+                {
+                    var c = Math.Min(h, w) * 0.29;
+                    pts.AddRange([new(c, 0), new(w - c, 0), new(w, c), new(w, h - c),
+                        new(w - c, h), new(c, h), new(0, h - c), new(0, c)]);
                     break;
+                }
+                case "Arch":
+                {
+                    var rise = ArchRise(h);
+                    pts.Add(new(0, h));
+                    for (var i = 0; i <= 36; i++)
+                        pts.Add(new(w * i / 36.0, rise - rise * Math.Sin(Math.PI * i / 36.0)));
+                    pts.Add(new(w, h));
+                    break;
+                }
+                default: // Rect
+                    pts.AddRange([new(0, 0), new(w, 0), new(w, h), new(0, h)]);
+                    break;
+            }
+            return pts.ToArray();
+        }
+
+        /// <summary>Contour d'un emblème dans une boîte w × h.</summary>
+        private static OverlayPoint[] Symbol(string? kind, double w, double h)
+        {
+            var pts = new List<OverlayPoint>(96);
+            switch (kind)
+            {
                 case "Diamond":
                     pts.AddRange([new(w / 2, 0), new(w, h / 2), new(w / 2, h), new(0, h / 2)]);
                     break;
@@ -475,19 +548,7 @@ namespace EeccStudio.Core.Graphics
                 case "Shield":
                     pts.Add(new(0, 0));
                     pts.Add(new(w, 0));
-                    pts.Add(new(w, h * 0.55));
-                    for (var i = 1; i < 16; i++)
-                    {
-                        var a = i / 16.0;
-                        pts.Add(new(w - w * 0.5 * a, h * 0.55 + h * 0.45 * Math.Sin(a * Math.PI / 2)));
-                    }
-                    pts.Add(new(w / 2, h));
-                    for (var i = 1; i < 16; i++)
-                    {
-                        var a = i / 16.0;
-                        pts.Add(new(w * 0.5 - w * 0.5 * a, h - h * 0.45 * (1 - Math.Cos(a * Math.PI / 2))));
-                    }
-                    pts.Add(new(0, h * 0.55));
+                    ShieldBottom(pts, w, h, 0);
                     break;
                 case "Star":
                     Star(pts, w, h, 5, 0.42);
@@ -495,23 +556,15 @@ namespace EeccStudio.Core.Graphics
                 case "Star6":
                     Star(pts, w, h, 6, 0.55);
                     break;
-                case "Arch":
-                    pts.Add(new(0, h));
-                    Arc(pts, w / 2, h * 0.45, w / 2, h * 0.45, 180, 360, 36);
-                    pts.Add(new(w, h));
-                    break;
                 case "Cross":
                 {
-                    var bar = w * 0.3;
-                    var arm = h * 0.3;
-                    var armH = h * 0.18;
-                    pts.AddRange([new((w - bar) / 2, 0), new((w + bar) / 2, 0), new((w + bar) / 2, arm),
-                        new(w, arm), new(w, arm + armH), new((w + bar) / 2, arm + armH), new((w + bar) / 2, h),
-                        new((w - bar) / 2, h), new((w - bar) / 2, arm + armH), new(0, arm + armH), new(0, arm),
-                        new((w - bar) / 2, arm)]);
+                    double left = w * 0.36, right = w * 0.64, armTop = h * 0.24, armBottom = h * 0.46;
+                    pts.AddRange([new(left, 0), new(right, 0), new(right, armTop), new(w * 0.92, armTop),
+                        new(w * 0.92, armBottom), new(right, armBottom), new(right, h), new(left, h),
+                        new(left, armBottom), new(w * 0.08, armBottom), new(w * 0.08, armTop), new(left, armTop)]);
                     break;
                 }
-                case "Heart":
+                default: // Heart
                     for (var i = 0; i < 72; i++)
                     {
                         var a = i * Math.PI * 2 / 72;
@@ -520,11 +573,199 @@ namespace EeccStudio.Core.Graphics
                         pts.Add(new(w / 2 + x / 17 * (w / 2), h * 0.42 - y / 17 * (h / 2)));
                     }
                     break;
-                default: // Rect
-                    pts.AddRange([new(0, 0), new(w, 0), new(w, h), new(0, h)]);
-                    break;
             }
             return pts.ToArray();
+        }
+
+        /// <summary>Bas d'un écusson : côtés droits puis courbes jusqu'à la pointe.</summary>
+        private static void ShieldBottom(List<OverlayPoint> pts, double w, double h, double from)
+        {
+            if (from <= 0)
+                pts.Add(new(w, h * 0.55));
+            for (var i = 1; i < 16; i++)
+            {
+                var a = i / 16.0;
+                if (a > from)
+                    pts.Add(new(w - w * 0.5 * a, h * 0.55 + h * 0.45 * Math.Sin(a * Math.PI / 2)));
+            }
+            pts.Add(new(w / 2, h));
+            for (var i = 1; i < 16; i++)
+            {
+                var a = i / 16.0;
+                pts.Add(new(w * 0.5 - w * 0.5 * a, h - h * 0.45 * (1 - Math.Cos(a * Math.PI / 2))));
+            }
+            pts.Add(new(0, h * 0.55));
+        }
+
+        /// <summary>Médaillon à gauche (hauteur entière) réuni au bandeau qui porte le texte.</summary>
+        private static OverlayPoint[] BadgeBanner(string? kind, double w, double h)
+        {
+            var pts = new List<OverlayPoint>(96);
+            double top = h * BandTop, bottom = h * BandBottom, end = h * 0.12;
+
+            // Bout droit du bandeau, commun à tous les médaillons.
+            void BandEnd()
+            {
+                Arc(pts, w - end, top + end, end, end, 270, 360, 6);
+                Arc(pts, w - end, bottom - end, end, end, 0, 90, 6);
+            }
+
+            switch (kind)
+            {
+                case "Diamond":
+                {
+                    var c = h / 2;
+                    pts.Add(new(c + top, top));
+                    BandEnd();
+                    pts.AddRange([new(c + (h - bottom), bottom), new(c, h), new(0, h / 2), new(c, 0)]);
+                    break;
+                }
+                case "Shield":
+                {
+                    var badge = BadgeWidth(kind, h);
+                    var from = Math.Asin((BandBottom - 0.55) / 0.45) * 2 / Math.PI;
+                    pts.Add(new(badge, top));
+                    BandEnd();
+                    pts.Add(new(badge * (1 - 0.5 * from), bottom));
+                    ShieldBottom(pts, badge, h, from);
+                    pts.Add(new(0, 0));
+                    pts.Add(new(badge, 0));
+                    break;
+                }
+                default:
+                {
+                    var r = h / 2;
+                    var dy = r - top;
+                    var dx = Math.Sqrt(r * r - dy * dy);
+                    var angle = Math.Asin(dy / r) * 180 / Math.PI;
+                    pts.Add(new(r + dx, top));
+                    BandEnd();
+                    pts.Add(new(r + dx, bottom));
+                    Arc(pts, r, r, r, r, angle, 360 - angle, 48);
+                    break;
+                }
+            }
+            return pts.ToArray();
+        }
+
+        /// <summary>
+        /// Motifs dessinés en couleur d'accent sur le médaillon. Chaque motif est un ensemble de
+        /// contours remplis en pair-impair (un anneau = deux cercles).
+        /// </summary>
+        public static IReadOnlyList<OverlayPoint[][]> Ornaments(string? kind, double w, double h, bool picture = false)
+        {
+            if (picture || w < 2 || h < 2 || !IsEmblem(kind))
+                return [];
+
+            // Dans un bandeau, le motif occupe le médaillon ; sur un badge carré, il coiffe le texte.
+            var banner = IsBadgeBanner(kind, w, h);
+            var side = banner ? h : Math.Min(w, h);
+            var cx = banner ? BadgeWidth(kind, h) / 2 : w / 2;
+            var top = (h - side) / 2;
+            var scale = banner ? 1.0 : 0.55;
+            double Middle(double onBanner) => top + side * (banner ? onBanner : 0.27);
+            OverlayPoint[] Centered(string symbol, double width, double height, double cy) =>
+                Shift(Symbol(symbol, width * scale, height * scale), cx - width * scale / 2, cy - height * scale / 2);
+
+            if (kind == "Diamond")
+                return [[Centered("Diamond", side * 0.42, side * 0.42, Middle(0.5))]];
+            if (kind == "Shield")
+                return [[Centered("Shield", side * 0.46, side * 0.52, Middle(0.46))]];
+
+            var outer = side * (banner ? 0.43 : 0.45);
+            var inner = outer - Math.Max(1.2, side * (banner ? 0.035 : 0.025));
+            var ring = new List<OverlayPoint>(49);
+            var hole = new List<OverlayPoint>(49);
+            Arc(ring, cx, h / 2, outer, outer, 0, 360, 48);
+            Arc(hole, cx, h / 2, inner, inner, 0, 360, 48);
+
+            var size = side * 0.48;
+            var emblem = kind switch
+            {
+                "Cross" => Centered("Cross", size * 0.86, size * 1.08, Middle(0.5)),
+                "Triangle" => Centered("Triangle", size, size * 0.86, Middle(0.47)),
+                "Heart" => Centered("Heart", size, size, Middle(0.5)),
+                _ => Centered(kind!, size * 1.08, size * 1.08, Middle(0.52)),
+            };
+            return [[ring.ToArray(), hole.ToArray()], [emblem]];
+        }
+
+        /// <summary>
+        /// Bandes d'accent qui épousent le contour : bords en biais, arrondis ou échancrés.
+        /// Les emblèmes n'ont pas de bande sur les côtés : leur anneau en tient lieu.
+        /// </summary>
+        public static IReadOnlyList<OverlayPoint[]> AccentStrips(string? kind, OverlayPoint[] outline, AccentBarSide side, double width)
+        {
+            var strips = new List<OverlayPoint[]>(2);
+            if (outline.Length < 3 || side == AccentBarSide.None || width <= 0)
+                return strips;
+
+            if (side is AccentBarSide.Left or AccentBarSide.Right)
+            {
+                // La bande de côté s'arrête avant la queue, la vague ou le cintre.
+                var height = outline.Max(p => p.Y) - outline.Min(p => p.Y);
+                var (above, below) = kind switch
+                {
+                    "Speech" => (0.0, SpeechTail(height)),
+                    "WaveBottom" => (0.0, Math.Min(height * 0.12, 14) * 2),
+                    "Arch" => (ArchRise(height), 0.0),
+                    _ => (0.0, 0.0),
+                };
+                if (!IsEmblem(kind))
+                    AddStrip(strips, outline, side == AccentBarSide.Right, width, above, below, transpose: false);
+                return strips;
+            }
+
+            var turned = outline.Select(p => new OverlayPoint(p.Y, p.X)).ToArray();
+            if (side is AccentBarSide.Top or AccentBarSide.TopBottom)
+                AddStrip(strips, turned, false, width, 0, 0, transpose: true);
+            if (side is AccentBarSide.Bottom or AccentBarSide.TopBottom)
+                AddStrip(strips, turned, true, width, 0, 0, transpose: true);
+            return strips;
+        }
+
+        /// <summary>Balaye le contour ligne par ligne et garde `width` depuis le bord demandé.</summary>
+        private static void AddStrip(List<OverlayPoint[]> strips, OverlayPoint[] outline, bool fromEnd, double width,
+            double skipFirst, double skipLast, bool transpose)
+        {
+            var first = outline.Min(p => p.Y) + skipFirst;
+            var last = outline.Max(p => p.Y) - skipLast;
+            if (last - first < 1)
+                return;
+
+            var steps = (int)Math.Clamp(last - first, 8, 320);
+            var rows = Enumerable.Range(0, steps + 1).Select(i => first + (last - first) * i / steps)
+                .Concat(outline.Select(p => p.Y))
+                .Select(y => Math.Clamp(y, first + 0.01, last - 0.01))
+                .Distinct().OrderBy(y => y);
+
+            var edge = new List<OverlayPoint>(steps + 16);
+            var inside = new List<OverlayPoint>(steps + 16);
+            foreach (var y in rows)
+            {
+                double min = double.MaxValue, max = double.MinValue;
+                for (var i = 0; i < outline.Length; i++)
+                {
+                    var a = outline[i];
+                    var b = outline[(i + 1) % outline.Length];
+                    if ((a.Y <= y) == (b.Y <= y))
+                        continue;
+                    var x = a.X + (y - a.Y) / (b.Y - a.Y) * (b.X - a.X);
+                    min = Math.Min(min, x);
+                    max = Math.Max(max, x);
+                }
+                if (max < min)
+                    continue;
+                var near = fromEnd ? max : min;
+                var far = fromEnd ? Math.Max(min, max - width) : Math.Min(max, min + width);
+                edge.Add(transpose ? new(y, near) : new(near, y));
+                inside.Add(transpose ? new(y, far) : new(far, y));
+            }
+            if (edge.Count < 2)
+                return;
+            inside.Reverse();
+            edge.AddRange(inside);
+            strips.Add(edge.ToArray());
         }
 
         /// <summary>
@@ -534,13 +775,25 @@ namespace EeccStudio.Core.Graphics
         public static (double Left, double Top, double Right, double Bottom) Insets(string? kind, double w, double h, double skewDeg = 0)
         {
             double l = 14, t = 6, r = 14, b = 6;
+            if (IsBadgeBanner(kind, w, h))
+                return (BadgeWidth(kind, h) + 8, h * BandTop + 1, 14, h * (1 - BandBottom) + 1);
+            if (IsEmblem(kind))
+            {
+                var side = Math.Min(w, h);
+                var (across, above, below) = kind == "Diamond" ? (0.2, 0.4, 0.2) : (0.14, 0.44, 0.14);
+                var x = (w - side) / 2 + side * across;
+                return (x, (h - side) / 2 + side * above, x, (h - side) / 2 + side * below);
+            }
+
             var slant = Clamp(h * Math.Tan(Math.Abs(skewDeg == 0 ? 14 : skewDeg) * Math.PI / 180), w * 0.3);
             switch (kind)
             {
                 case "Parallelogram":
+                    l += slant; r += slant;
+                    break;
                 case "Trapezoid":
                 case "TrapezoidDown":
-                    l += slant; r += slant;
+                    l += Math.Min(h * 0.3, w * 0.25); r += Math.Min(h * 0.3, w * 0.25);
                     break;
                 case "ChevronRight":
                 case "ChevronLeft":
@@ -554,32 +807,47 @@ namespace EeccStudio.Core.Graphics
                     l += h * 0.2; r += h * 0.2;
                     break;
                 case "Ellipse":
-                case "Squircle":
-                case "Diamond":
-                case "Hexagon":
-                case "Octagon":
-                case "Pentagon":
-                case "Star":
-                case "Star6":
-                case "Heart":
-                case "Triangle":
-                case "Cross":
                     l = r = w * 0.2; t = b = h * 0.15;
                     break;
+                case "Squircle":
+                    l = r = Math.Min(h * 0.25, w * 0.15) + 10;
+                    break;
+                case "Hexagon":
+                    l = r = Math.Min(h / 2, w * 0.25) * 0.8 + 8; t = b = 5;
+                    break;
+                case "Octagon":
+                    l = r = Math.Min(h, w) * 0.29 * 0.6 + 12;
+                    break;
                 case "Speech":
-                    b += Math.Min(h * 0.22, 26);
+                    t = 3; b = 3 + SpeechTail(h);
                     break;
                 case "WaveBottom":
-                    b += Math.Min(h * 0.12, 14);
+                    t = 4; b = 3 + Math.Min(h * 0.12, 14);
                     break;
                 case "Arch":
-                    t += h * 0.25;
-                    break;
-                case "Shield":
-                    b += h * 0.3;
+                    t = 4 + ArchRise(h) * 0.7; b = 4;
                     break;
             }
             return (l, t, r, b);
+        }
+
+        private static double SpeechTail(double h) => Clamp(h * 0.16, 18);
+
+        private static double ArchRise(double h) => Clamp(h * 0.2, 18);
+
+        private static OverlayPoint[] Shift(OverlayPoint[] points, double x, double y) =>
+            points.Select(p => new OverlayPoint(p.X + x, p.Y + y)).ToArray();
+
+        /// <summary>Coin « squircle » : plus plein qu'un quart de cercle.</summary>
+        private static void SuperCorner(List<OverlayPoint> pts, double cx, double cy, double r, double fromDeg)
+        {
+            for (var i = 0; i <= 16; i++)
+            {
+                var a = (fromDeg + 90.0 * i / 16) * Math.PI / 180;
+                var c = Math.Cos(a);
+                var s = Math.Sin(a);
+                pts.Add(new(cx + r * Math.Sign(c) * Math.Pow(Math.Abs(c), 0.6), cy + r * Math.Sign(s) * Math.Pow(Math.Abs(s), 0.6)));
+            }
         }
 
         private static double Clamp(double value, double max) => Math.Max(0, Math.Min(value, max));

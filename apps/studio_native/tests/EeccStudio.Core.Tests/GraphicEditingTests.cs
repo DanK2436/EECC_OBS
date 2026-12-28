@@ -23,6 +23,19 @@ public class GraphicEditingTests
     }
 
     [Fact]
+    public void Center_IsReachedBySnapping_AndReportedPerDirection()
+    {
+        // Lâché à 1 % du milieu en largeur : aimanté, donc « centré en largeur » seulement.
+        var near = GraphicEditing.Move(29, 70, 40, 16);
+        Assert.Equal((true, false), GraphicEditing.AtCenter(near.X, near.Y, 40, 16));
+
+        var both = GraphicEditing.Move(30.8, 41.2, 40, 16);
+        Assert.Equal((true, true), GraphicEditing.AtCenter(both.X, both.Y, 40, 16));
+
+        Assert.Equal((false, false), GraphicEditing.AtCenter(10, 10, 40, 16));
+    }
+
+    [Fact]
     public void Click_PicksTheTopmostVisibleGraphic()
     {
         var below = Image(0, 0, 50, 50);

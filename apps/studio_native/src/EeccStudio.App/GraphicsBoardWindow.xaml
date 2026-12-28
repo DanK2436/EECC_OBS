@@ -172,7 +172,11 @@
                 <Grid>
                     <!-- Cadre 16:9 identique à l'image diffusée. -->
                     <Viewbox Stretch="Uniform">
-                        <Canvas x:Name="PreviewCanvas" Width="960" Height="540" Background="#10141A" ClipToBounds="True"/>
+                        <Grid Width="960" Height="540">
+                            <Canvas x:Name="PreviewCanvas" Width="960" Height="540" Background="#10141A" ClipToBounds="True"/>
+                            <!-- Axes du milieu : repères de la régie, jamais diffusés. -->
+                            <Canvas x:Name="GuideCanvas" IsHitTestVisible="False"/>
+                        </Grid>
                     </Viewbox>
                     <Button Content="Rejouer l'entrée" Click="Replay_Click" HorizontalAlignment="Right" VerticalAlignment="Top" Margin="8" Padding="8,3"
                             Background="#CC1C2128" Foreground="White" BorderBrush="#30363D" Cursor="Hand" FontSize="11"/>

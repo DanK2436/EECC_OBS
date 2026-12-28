@@ -11,7 +11,8 @@ namespace EeccStudio;
 
 /// <summary>
 /// Édition directe sur le moniteur Aperçu : glisser une image depuis l'explorateur, la
-/// sélectionner, la déplacer, la redimensionner (coin bas-droit ou molette). La scène est
+/// sélectionner, la déplacer, la redimensionner (coin bas-droit ou molette). Des axes montrent
+/// le milieu de l'écran pendant qu'on place un élément. La scène est
 /// dessinée en 960 × 540, au même format que le direct : ce qu'on place est ce qui est diffusé.
 /// </summary>
 public sealed class PreviewEditor
@@ -52,6 +53,7 @@ public sealed class PreviewEditor
         stage.AllowDrop = true;
         stage.Focusable = true;
         stage.DragOver += OnDragOver;
+        stage.DragLeave += (_, _) => Refresh();
         stage.Drop += OnDrop;
         stage.MouseLeftButtonDown += (_, e) => e.Handled = PointerDown(e.GetPosition(stage));
         stage.MouseMove += (_, e) => PointerMove(e.GetPosition(stage));
@@ -80,6 +82,9 @@ public sealed class PreviewEditor
         var y = height * _selected.YPercent / 100;
         var w = width * _selected.WidthPercent / 100;
         var h = height * _selected.HeightPercent / 100;
+
+        // Les deux axes pendant un déplacement ; au repos, seulement celui sur lequel on est centré.
+        CenterGuides.Draw(_outline, width, height, _selected, always: _dragged != null, marker: _dragged != null);
 
         var frame = new Rectangle
         {
@@ -149,6 +154,7 @@ public sealed class PreviewEditor
         _start = point;
         _before = Box(target);
         _stage.CaptureMouse();
+        Refresh();
         return true;
     }
 
@@ -201,6 +207,7 @@ public sealed class PreviewEditor
         if (source == null)
             return;
         Commit(_resizing ? "Redimensionner" : "Déplacer", source, _before, Box(source));
+        Refresh();
     }
 
     /// <summary>Molette sur l'élément sélectionné : agrandit ou réduit. Vrai si elle a servi.</summary>
@@ -253,6 +260,17 @@ public sealed class PreviewEditor
     {
         e.Effects = !_locked() && _scene() != null && ImagesOf(e.Data).Length > 0 ? DragDropEffects.Copy : DragDropEffects.None;
         e.Handled = true;
+
+        Refresh();
+        if (e.Effects == DragDropEffects.None)
+            return;
+        // Pendant le glissement d'un fichier : les axes, aimantés comme au dépôt.
+        var (width, height) = Size();
+        var drop = Percent(e.GetPosition(_stage));
+        var vertical = Math.Abs(drop.X - 50) <= GraphicEditing.Snap;
+        var horizontal = Math.Abs(drop.Y - 50) <= GraphicEditing.Snap;
+        var center = new Point(vertical ? width / 2 : width * drop.X / 100, horizontal ? height / 2 : height * drop.Y / 100);
+        CenterGuides.Draw(_outline, width, height, center, vertical, horizontal, always: true, marker: true);
     }
 
     private void OnDrop(object sender, DragEventArgs e)
@@ -274,6 +292,8 @@ public sealed class PreviewEditor
                     pixelHeight = frame.PixelHeight;
                 }
                 var box = GraphicEditing.PlaceDropped(pixelWidth, pixelHeight, drop.X + offset, drop.Y + offset);
+                // Même aimantation qu'au déplacement : lâchée près du milieu, l'image s'y place.
+                (box.X, box.Y) = GraphicEditing.Move(box.X, box.Y, box.Width, box.Height);
                 var source = new StudioSource
                 {
                     Name = System.IO.Path.GetFileNameWithoutExtension(file),

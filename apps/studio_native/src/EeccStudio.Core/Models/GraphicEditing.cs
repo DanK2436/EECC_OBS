@@ -9,6 +9,9 @@ public static class GraphicEditing
     /// <summary>Distance d'aimantation aux bords et au centre, en pourcentage de l'écran.</summary>
     public const double Snap = 1.5;
 
+    /// <summary>Écart, en pourcentage, sous lequel un élément est dit « au milieu ».</summary>
+    private const double CenterTolerance = 0.05;
+
     private const double MinWidth = 3;
     private const double MinHeight = 3;
 
@@ -60,6 +63,12 @@ public static class GraphicEditing
     /// </summary>
     public static (double X, double Y) Move(double x, double y, double width, double height) =>
         (Align(x, width), Align(y, height));
+
+    /// <summary>
+    /// L'élément est-il au milieu ? En largeur (sur l'axe vertical) et en hauteur (sur l'axe horizontal).
+    /// </summary>
+    public static (bool Horizontally, bool Vertically) AtCenter(double x, double y, double width, double height) =>
+        (Math.Abs(x + width / 2 - 50) <= CenterTolerance, Math.Abs(y + height / 2 - 50) <= CenterTolerance);
 
     private static double Align(double position, double size)
     {

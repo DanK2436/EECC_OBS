@@ -2,6 +2,7 @@ using System.Globalization;
 using System.IO;
 using System.Windows;
 using System.Windows.Controls;
+using System.Windows.Input;
 using EeccStudio.Core.Models;
 using Microsoft.Win32;
 
@@ -67,6 +68,7 @@ public partial class GraphicsBoardWindow : Window
         {
             _current = null;
             _preview.Stop();
+            GuideCanvas.Children.Clear();
             return;
         }
 
@@ -372,6 +374,14 @@ public partial class GraphicsBoardWindow : Window
     {
         if (!IsLoaded)
             return;
+        // Aimant au milieu pendant qu'on fait glisser un curseur de position (pas au clavier).
+        if (!_loading && Mouse.LeftButton == MouseButtonState.Pressed)
+        {
+            if (ReferenceEquals(sender, SliderX))
+                SnapToCenter(SliderX, SliderW.Value);
+            else if (ReferenceEquals(sender, SliderY))
+                SnapToCenter(SliderY, SliderH.Value);
+        }
         LblX.Text = $"X  {SliderX.Value:0}";
         LblY.Text = $"Y  {SliderY.Value:0}";
         LblW.Text = $"Largeur  {SliderW.Value:0}";
@@ -379,6 +389,13 @@ public partial class GraphicsBoardWindow : Window
         LblSize.Text = $"Taille du texte  {SliderSize.Value:0}";
         LblSpeed.Text = $"Vitesse  {SliderSpeed.Value:0}";
         ShowPreview();
+    }
+
+    private static void SnapToCenter(Slider slider, double size)
+    {
+        var centered = 50 - size / 2;
+        if (slider.Value != centered && Math.Abs(slider.Value - centered) <= GraphicEditing.Snap)
+            slider.Value = centered;
     }
 
     // ------------------------------------------------------------------
@@ -536,11 +553,13 @@ public partial class GraphicsBoardWindow : Window
         if (_loading || !IsLoaded)
             return;
         WriteCurrent();
+        GuideCanvas.Children.Clear();
         if (_current == null)
         {
             _preview.Stop();
             return;
         }
+        CenterGuides.Draw(GuideCanvas, PreviewCanvas.Width, PreviewCanvas.Height, _current, always: true, marker: false);
 
         // Toujours prévisualiser l'élément sélectionné, même s'il est retiré de l'antenne.
         var clone = _current.Clone(newId: false);

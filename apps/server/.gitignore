@@ -1,0 +1,8 @@
+# Données, clés et programmes construits : jamais dans le dépôt.
+data/
+.venv/
+__pycache__/
+*.pyc
+gateway/target/
+console/
+dist/

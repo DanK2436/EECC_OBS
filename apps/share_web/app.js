@@ -1,6 +1,8 @@
 (function () {
-  const SUPABASE_URL = "https://rwojdiomftillhsamjal.supabase.co";
-  const SUPABASE_ANON_KEY = "sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb";
+  // Pour le serveur EECC : définir window.EECC_CONFIG = { url, key } avant ce script.
+  const config = window.EECC_CONFIG || {};
+  const SUPABASE_URL = config.url || "https://rwojdiomftillhsamjal.supabase.co";
+  const SUPABASE_ANON_KEY = config.key || "sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb";
 
   const params = new URLSearchParams(window.location.search);
   const contentType = (params.get("type") || "live").toLowerCase();

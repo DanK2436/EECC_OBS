@@ -45,11 +45,11 @@ namespace EeccStudio.Core.Cms
                 SeedSampleData();
         }
 
-        public static EeccTvCmsService ForStudio() => new(new CmsServiceConfig
+        public static EeccTvCmsService ForStudio()
         {
-            SupabaseUrl = EeccStudio.Broadcast.EeccCloud.ProjectUrl,
-            ApiKey = EeccStudio.Broadcast.EeccCloud.PublishableKey,
-        });
+            var (url, key) = EeccStudio.Broadcast.EeccCloud.Resolve();
+            return new(new CmsServiceConfig { SupabaseUrl = url, ApiKey = key });
+        }
 
         private bool IsMockMode => string.IsNullOrWhiteSpace(_config.ApiKey) || _config.SupabaseUrl.Contains("your-project");
 

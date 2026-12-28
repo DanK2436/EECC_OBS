@@ -1,0 +1,31 @@
+[package]
+name = "eecc-gateway"
+version = "1.0.0"
+edition = "2021"
+description = "Porte d'entrée du serveur EECC : sécurité, direct, encodage, messages en temps réel"
+
+[dependencies]
+# Versions figées : les plus récentes demandent « dlltool » et un assembleur, que la
+# chaîne Rust GNU ne fournit pas. Celles-ci embarquent leurs bibliothèques Windows.
+tokio = { version = "=1.45.1", features = ["rt-multi-thread", "macros", "net", "fs", "io-util", "process", "sync", "time", "signal"] }
+hyper = { version = "1", features = ["server", "client", "http1"] }
+hyper-util = { version = "=0.1.14", features = ["tokio", "client", "client-legacy", "server", "http1"] }
+http-body-util = "0.1"
+bytes = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
+tokio-tungstenite = { version = "=0.24.0", default-features = false, features = ["handshake"] }
+# Chiffrement TLS de Windows (SChannel) et chiffrement des copies, sans code C.
+native-tls = "=0.2.14"
+tokio-native-tls = "0.3"
+aes-gcm = "0.10"
+scrypt = { version = "0.11", default-features = false }
+getrandom = "0.2"
+sha2 = "0.10"
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+strip = true
+panic = "unwind"

@@ -20,8 +20,9 @@ namespace EeccStudio.Broadcast;
 /// </summary>
 public sealed class PublicProgramRelay
 {
-    public const string PlaybackUrl =
-        "https://rwojdiomftillhsamjal.supabase.co/storage/v1/object/public/live/program/index.m3u8";
+    /// <summary>Adresse que lisent les téléphones : elle suit le serveur réglé (EECC_SUPABASE_URL).</summary>
+    public static string PlaybackUrl =>
+        $"{EeccCloud.Resolve().Url}/storage/v1/object/public/live/program/index.m3u8";
 
     private const string RemoteFolder = "program";
     private const string PlaylistName = "index.m3u8";

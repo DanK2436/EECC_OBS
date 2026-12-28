@@ -74,6 +74,13 @@ class Api extends ChangeNotifier {
     }
   }
 
+  /// Les rares appels sans session : la première mise en route.
+  Future<dynamic> open(String method, String path, {Object? body}) async {
+    final response = await _raw(method, _url(path), body, authorized: false);
+    if (response.statusCode >= 300) throw _failure(response);
+    return jsonDecode(utf8.decode(response.bodyBytes));
+  }
+
   Future<void> signIn(String address, String password, String code) async {
     final response = await _raw('POST', _url('session'), {'email': address, 'password': password, 'code': code},
         authorized: false);

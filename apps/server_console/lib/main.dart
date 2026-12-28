@@ -6,7 +6,9 @@ import 'screens/data.dart';
 import 'screens/lives.dart';
 import 'screens/login.dart';
 import 'screens/security.dart';
+import 'screens/server.dart';
 import 'screens/settings.dart';
+import 'screens/sql.dart';
 import 'screens/users.dart';
 
 void main() => runApp(ConsoleApp(api: Api(base: Uri.base)));
@@ -60,6 +62,8 @@ class _ShellState extends State<Shell> {
     (Icons.video_library_outlined, 'Directs'),
     (Icons.people_outline, 'Comptes'),
     (Icons.table_chart_outlined, 'Données'),
+    (Icons.terminal, 'SQL'),
+    (Icons.dns_outlined, 'Serveur'),
     (Icons.tune, 'Réglages'),
     (Icons.shield_outlined, 'Sécurité'),
   ];
@@ -69,7 +73,9 @@ class _ShellState extends State<Shell> {
         1 => LivesScreen(api: widget.api),
         2 => UsersScreen(api: widget.api),
         3 => DataScreen(api: widget.api),
-        4 => SettingsScreen(api: widget.api),
+        4 => SqlScreen(api: widget.api),
+        5 => ServerScreen(api: widget.api),
+        6 => SettingsScreen(api: widget.api),
         _ => SecurityScreen(api: widget.api),
       };
 
@@ -90,10 +96,28 @@ class _ShellState extends State<Shell> {
           IconButton(tooltip: 'Se déconnecter', onPressed: widget.api.signOut, icon: const Icon(Icons.logout)),
         ],
       ),
+      // Huit pages ne tiennent pas en bas d'un téléphone : elles sont dans un volet.
+      drawer: narrow
+          ? NavigationDrawer(
+              selectedIndex: _index,
+              onDestinationSelected: (i) {
+                setState(() => _index = i);
+                Navigator.pop(context);
+              },
+              children: [
+                const SizedBox(height: 16),
+                for (final (icon, label) in _pages) NavigationDrawerDestination(icon: Icon(icon), label: Text(label)),
+              ],
+            )
+          : null,
       body: narrow
           ? content
           : Row(children: [
-              NavigationRail(
+              SingleChildScrollView(
+                child: ConstrainedBox(
+                  constraints: BoxConstraints(minHeight: MediaQuery.sizeOf(context).height - 56),
+                  child: IntrinsicHeight(
+                    child: NavigationRail(
                 extended: width >= 1100,
                 labelType: width >= 1100 ? null : NavigationRailLabelType.all,
                 selectedIndex: _index,
@@ -102,19 +126,13 @@ class _ShellState extends State<Shell> {
                   for (final (icon, label) in _pages)
                     NavigationRailDestination(icon: Icon(icon), label: Text(label)),
                 ],
+                    ),
+                  ),
+                ),
               ),
               const VerticalDivider(width: 1),
               Expanded(child: content),
             ]),
-      bottomNavigationBar: narrow
-          ? NavigationBar(
-              selectedIndex: _index,
-              onDestinationSelected: (i) => setState(() => _index = i),
-              destinations: [
-                for (final (icon, label) in _pages) NavigationDestination(icon: Icon(icon), label: label),
-              ],
-            )
-          : null,
     );
   }
 }

@@ -1,14 +1,20 @@
+import '../services/server_settings.dart';
+
 class EeccConfig {
   static const String appName = 'EECC TV';
   static const String appVersion = '1.0.0';
 
+  // Le serveur utilisé : celui d'origine, ou celui saisi dans les paramètres.
+  static String get supabaseUrl => ServerSettings.url;
+  static String get supabaseAnonKey => ServerSettings.anonKey;
+
   // Supabase Configuration Réelle
-  static const String supabaseUrl = String.fromEnvironment(
+  static const String defaultSupabaseUrl = String.fromEnvironment(
     'SUPABASE_URL',
     defaultValue: 'https://rwojdiomftillhsamjal.supabase.co',
   );
 
-  static const String supabaseAnonKey = String.fromEnvironment(
+  static const String defaultSupabaseAnonKey = String.fromEnvironment(
     'SUPABASE_ANON_KEY',
     defaultValue: 'sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb',
   );

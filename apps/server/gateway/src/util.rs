@@ -130,6 +130,26 @@ pub fn console_type(name: &str) -> &'static str {
     }
 }
 
+/// Octets libres sur le disque qui porte ce dossier.
+#[cfg(windows)]
+pub fn free_bytes(folder: &std::path::Path) -> Option<u64> {
+    use std::os::windows::ffi::OsStrExt;
+    #[link(name = "kernel32")]
+    extern "system" {
+        fn GetDiskFreeSpaceExW(folder: *const u16, free: *mut u64, total: *mut u64, all_free: *mut u64) -> i32;
+    }
+    let wide: Vec<u16> = folder.as_os_str().encode_wide().chain(Some(0)).collect();
+    let mut free = 0u64;
+    // La chaîne se termine par zéro et les deux derniers pointeurs sont facultatifs.
+    let ok = unsafe { GetDiskFreeSpaceExW(wide.as_ptr(), &mut free, std::ptr::null_mut(), std::ptr::null_mut()) };
+    (ok != 0).then_some(free)
+}
+
+#[cfg(not(windows))]
+pub fn free_bytes(_: &std::path::Path) -> Option<u64> {
+    None
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

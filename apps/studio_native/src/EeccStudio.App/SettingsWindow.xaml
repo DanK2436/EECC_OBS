@@ -41,6 +41,28 @@
                 </ScrollViewer>
             </TabItem>
 
+            <!-- SERVEUR -->
+            <TabItem Header="Serveur">
+                <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">
+                    <StackPanel>
+                        <TextBlock Text="Adresse du serveur" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,8"/>
+                        <TextBlock Foreground="#C5CCD3" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="Saisissez l'adresse de votre serveur EECC, par exemple http://192.168.1.20 (réseau de l'église) ou https://api.mon-eglise.org. Sans adresse, la régie utilise Supabase."/>
+                        <TextBox x:Name="TxtServerAddress" Background="#2A2E33" Foreground="#FFFFFF" BorderBrush="#22262B" Padding="8,6" Margin="0,0,0,8"/>
+                        <StackPanel Orientation="Horizontal" Margin="0,0,0,8">
+                            <Button x:Name="BtnServerSave" Content="Tester et enregistrer" Background="#16A34A" Foreground="#FFFFFF" BorderThickness="0" Padding="14,6" Margin="0,0,8,0" Click="BtnServerSave_Click"/>
+                            <Button x:Name="BtnServerForget" Content="Revenir à Supabase" Background="#4A5056" Foreground="#F4F6F8" BorderBrush="#22262B" Padding="14,6" Click="BtnServerForget_Click"/>
+                        </StackPanel>
+                        <TextBlock x:Name="TxtServerStatus" Foreground="#38BDF8" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,18"/>
+
+                        <TextBlock Text="Relier cette régie au serveur" FontWeight="Bold" Foreground="#FFFFFF" FontSize="14" Margin="0,0,0,8"/>
+                        <TextBlock Foreground="#C5CCD3" FontSize="12" TextWrapping="Wrap" Margin="0,0,0,8"
+                                   Text="Copiez le code, puis collez-le dans la console du serveur, page Serveur. Ce code autorise le direct et les envois : ne le donnez à personne d'autre."/>
+                        <Button Content="Copier le code de la régie" HorizontalAlignment="Left" Background="#4A5056" Foreground="#F4F6F8" BorderBrush="#22262B" Padding="14,6" Click="BtnCopyStudioSecret_Click"/>
+                    </StackPanel>
+                </ScrollViewer>
+            </TabItem>
+
             <!-- 2. SORTIE & ENREGISTREMENT -->
             <TabItem Header="Enregistrement">
                 <ScrollViewer VerticalScrollBarVisibility="Auto" Padding="20">

@@ -558,3 +558,13 @@ class AppEcosystemConfig(Singleton):
 
     class Meta:
         db_table = "app_ecosystem_config"
+
+
+class TableAccess(models.Model):
+    """Qui peut lire et remplir une table créée avec l'éditeur SQL."""
+    name = models.TextField(primary_key=True)
+    read = models.TextField(default="admin")
+    write = models.TextField(default="admin")
+
+    class Meta:
+        db_table = "eecc_table_access"

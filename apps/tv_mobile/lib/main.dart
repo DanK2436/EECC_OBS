@@ -6,6 +6,7 @@ import 'src/constants/config.dart';
 import 'src/constants/typography.dart';
 import 'src/services/auth_service.dart';
 import 'src/services/live_watch_service.dart';
+import 'src/services/server_settings.dart';
 import 'src/views/auth/auth_screen.dart';
 import 'src/views/main_navigation_shell.dart';
 
@@ -13,6 +14,7 @@ void main() async {
   WidgetsFlutterBinding.ensureInitialized();
 
   try {
+    await ServerSettings.load();
     await Supabase.initialize(
       url: EeccConfig.supabaseUrl,
       anonKey: EeccConfig.supabaseAnonKey,

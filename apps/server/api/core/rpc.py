@@ -4,6 +4,7 @@ import re
 from datetime import timedelta
 from decimal import Decimal
 
+from django.conf import settings
 from django.db import transaction
 from django.db.models import Count, Max, Q, Sum
 from django.db.models.functions import TruncDate
@@ -57,7 +58,7 @@ def publish_studio_live(ctx, p_title, p_speaker, p_url, p_live):
         row = _studio_live()
         row.is_live = bool(p_live)
         row.title, row.speaker = text(p_title, 180), text(p_speaker, 120)
-        row.playback_url = text(p_url, 500) or None
+        row.playback_url = q.rebase(text(p_url, 500)) or None
         row.updated_at = now
         row.save()
         if row.is_live and row.playback_url:
@@ -223,8 +224,9 @@ def add_replay(url: str, title: str, speaker: str) -> m.PlatformReplay:
 
 @procedure("p_url", optional=("p_title", "p_speaker"), studio=True)
 def studio_publish_replay(ctx, p_url, p_title="", p_speaker=""):
-    url = str(p_url or "").strip()
-    if not re.match(r"^https://[^ ]+$", url, re.IGNORECASE):
+    url = q.rebase(str(p_url or "").strip())
+    own = url.startswith(settings.CONF["public_url"].rstrip("/") + "/") and " " not in url
+    if not own and not re.match(r"^https://[^ ]+$", url, re.IGNORECASE):
         raise refused("Lien de replay invalide : il doit commencer par https://")
     return str(add_replay(url, text(p_title, 180), text(p_speaker, 120)).pk)
 

@@ -15,7 +15,14 @@ KEEP = 48
 
 
 def folder() -> Path:
-    return config.data_dir() / "backups"
+    fallback = config.data_dir() / "backups"
+    chosen = Path(settings.CONF.get("backup_dir") or fallback)
+    try:
+        chosen.mkdir(parents=True, exist_ok=True)
+        return chosen
+    except OSError:
+        # Disque débranché : la copie reste sur le disque du système plutôt que de manquer.
+        return fallback
 
 
 def passphrase() -> str:
@@ -42,7 +49,7 @@ def seal(command: str, source: Path, target: Path, phrase: str) -> None:
                    env={**os.environ, "EECC_PASSPHRASE": phrase})
 
 
-def create() -> Path:
+def create(prefix: str = "eecc", keep: int = KEEP) -> Path:
     folder().mkdir(parents=True, exist_ok=True)
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S-%f")[:-3]
     database = Path(settings.DATABASES["default"]["NAME"])
@@ -65,13 +72,15 @@ def create() -> Path:
                     out.write(config.data_dir() / name, name)
         phrase = passphrase()
         if phrase and gateway_exe():
-            final = folder() / f"eecc-{stamp}.eecc"
+            final = folder() / f"{prefix}-{stamp}.eecc"
             seal("seal", archive, final, phrase)
         else:
-            final = folder() / f"eecc-{stamp}.zip"
+            final = folder() / f"{prefix}-{stamp}.zip"
             os.replace(archive, final)
-    for old in listing()[KEEP:]:
-        (folder() / old["name"]).unlink(missing_ok=True)
+    # Chaque sorte de copie a son propre compte : les unes ne chassent pas les autres.
+    same = sorted(folder().glob(prefix + "-*"), key=lambda f: f.name, reverse=True)
+    for old in same[keep:]:
+        old.unlink(missing_ok=True)
     return final
 
 
@@ -79,7 +88,7 @@ def listing() -> list:
     if not folder().is_dir():
         return []
     files = sorted((f for f in folder().iterdir() if f.suffix in (".eecc", ".zip")),
-                   key=lambda f: f.name, reverse=True)
+                   key=lambda f: (f.stat().st_mtime, f.name), reverse=True)
     return [{"name": f.name, "size_bytes": f.stat().st_size, "encrypted": f.suffix == ".eecc",
              "created_at": datetime.fromtimestamp(f.stat().st_mtime).astimezone().isoformat()} for f in files]
 

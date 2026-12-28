@@ -14,10 +14,11 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from django.conf import settings
+from django.contrib.auth.hashers import make_password
 from django.db import transaction
 from django.db.models import Count, Q, Sum
 
-from core import auth, backup, config, gateway
+from core import auth, backup, config, dynamic, gateway, server_info, sqlconsole
 from core import models as m
 from core import query as q
 from core.policies import TABLES
@@ -108,17 +109,13 @@ def require_admin(request):
 
 
 # --- Archive des directs -------------------------------------------------------------------
-def archive_root() -> Path:
-    return Path(settings.CONF["archive_dir"])
-
-
 def session_dir(session_id: str) -> Path:
     if not session_id or len(session_id) > 80 or not all(c.isalnum() or c in "-_" for c in session_id):
         raise fail(404, "Direct introuvable")
-    found = archive_root() / session_id
-    if not (found / "session.json").is_file():
-        raise fail(404, "Direct introuvable")
-    return found
+    for root in config.archive_dirs(settings.CONF):
+        if (root / session_id / "session.json").is_file():
+            return root / session_id
+    raise fail(404, "Direct introuvable")
 
 
 def replay_url(session_id: str) -> str:
@@ -134,10 +131,12 @@ def session_info(directory: Path) -> dict:
 
 
 def lives() -> list:
-    root = archive_root()
-    if not root.is_dir():
-        return []
-    found = [d for d in root.iterdir() if (d / "session.json").is_file()]
+    found = []
+    for root in config.archive_dirs(settings.CONF):
+        try:
+            found += [d for d in root.iterdir() if (d / "session.json").is_file()]
+        except OSError:
+            continue  # disque absent : ses directs réapparaîtront à son retour
     return [session_info(d) for d in sorted(found, key=lambda d: d.name, reverse=True)[:500]]
 
 
@@ -169,7 +168,9 @@ def register_replay(request):
 # --- Pages de la console -------------------------------------------------------------------
 def overview() -> dict:
     conf = settings.CONF
-    disk = shutil.disk_usage(Path(conf["archive_dir"]).anchor or ".")
+    disks = [server_info.folder_state(p) for p in config.archive_dirs(conf)]
+    # Deux dossiers d'un même disque ne comptent qu'une fois.
+    disks = list({Path(d["path"]).anchor: d for d in disks if d["available"]}.values())
     live = m.StudioLive.objects.filter(pk=1).first()
     try:
         stats = gateway.call("GET", "/stats", timeout=1.5)
@@ -178,7 +179,8 @@ def overview() -> dict:
     day = datetime.now(timezone.utc) - timedelta(hours=24)
     sessions = lives()
     return {
-        "disk_total_bytes": disk.total, "disk_free_bytes": disk.free,
+        "disk_total_bytes": sum(d["total_bytes"] for d in disks),
+        "disk_free_bytes": sum(d["free_bytes"] for d in disks),
         "archive_bytes": sum(s.get("size_bytes") or 0 for s in sessions),
         "lives_count": len(sessions),
         "live": None if live is None else {
@@ -260,7 +262,7 @@ def change_user(request, ctx, user_id: str) -> dict:
 
 
 def table_page(request, ctx, name: str) -> dict:
-    table = TABLES.get(name)
+    table = dynamic.table(name)
     if table is None:
         raise fail(404, "Table inconnue")
     try:
@@ -270,7 +272,7 @@ def table_page(request, ctx, name: str) -> dict:
         raise fail(400, "offset et limit sont des nombres") from error
     fields = q.columns(table.model)
     order = "-created_at" if "created_at" in fields else "-pk"
-    found = table.model.objects.all().order_by(order)
+    found = dynamic.objects(table.model).order_by(order)
     select = q.parse_select("*")
     return {"total": found.count(), "columns": [c for c in fields if c not in table.hidden],
             "deletable": name not in KEPT,
@@ -278,7 +280,7 @@ def table_page(request, ctx, name: str) -> dict:
 
 
 def delete_row(ctx, name: str, key: str):
-    table = TABLES.get(name)
+    table = dynamic.table(name)
     if table is None or name in KEPT:
         raise fail(403, "Ces lignes ne se suppriment pas depuis la console.")
     pk = q.convert(table.model._meta.pk, key)
@@ -287,6 +289,114 @@ def delete_row(ctx, name: str, key: str):
         row.delete()
     audit(ctx.user_id, "ROW_DELETED", name, key, {}, ctx)
     return {"deleted": len(rows)}
+
+
+def table_list() -> list:
+    names = [*TABLES, *dynamic.custom_names()]
+    return [{"name": n, "rows": dynamic.table(n).model.objects.count()} for n in names]
+
+
+def database_schema() -> dict:
+    chosen, custom = dynamic.access(), set(dynamic.custom_names())
+    tables = sqlconsole.schema()
+    for table in tables:
+        name = table["name"]
+        table["kind"] = ("applications" if name in TABLES else "personnelle" if name in custom else "serveur")
+        if name in custom:
+            table["read"], table["write"] = chosen.get(name, ("admin", "admin"))
+    return {"tables": tables}
+
+
+def run_sql(request, ctx) -> dict:
+    body = body_object(request)
+    query = body.get("query")
+    result = sqlconsole.run(query, bool(body.get("confirm")))
+    if "confirm" not in result:
+        audit(ctx.user_id, "SQL_WRITE" if result["wrote"] else "SQL_READ", "database", None,
+              {"query": str(query)[:4000]}, ctx)
+    return result
+
+
+def change_access(request, ctx) -> dict:
+    body = body_object(request)
+    name, read, write = str(body.get("table") or ""), body.get("read"), body.get("write")
+    if name not in dynamic.custom_names():
+        raise fail(404, "Seules les tables créées avec l'éditeur SQL ont un accès réglable.")
+    if read not in dynamic.READ or write not in dynamic.WRITE:
+        raise fail(400, "Accès inconnu")
+    m.TableAccess.objects.update_or_create(name=name, defaults={"read": read, "write": write})
+    audit(ctx.user_id, "TABLE_ACCESS_CHANGED", name, None, {"read": read, "write": write}, ctx)
+    return database_schema()
+
+
+# --- Serveur : adresse, disques, régie, copies --------------------------------------------
+def server_view() -> dict:
+    conf = settings.CONF
+    return {"public_url": conf["public_url"], "addresses": server_info.addresses(),
+            "anon_key": conf["anon_key"], "studio_secret_set": bool(conf.get("studio_secret_sha256")),
+            "backup_encrypted": bool(backup.passphrase()), "storage": server_info.storage()}
+
+
+def change_server(request, ctx) -> dict:
+    body = body_object(request)
+    changed = [name for name in ("public_url", "studio_secret", "backup_phrase", "add_archive", "remove_archive")
+               if body.get(name)]
+    if "public_url" in changed:
+        server_info.set_address(body["public_url"])
+    if "studio_secret" in changed:
+        server_info.refuse_during_live()
+        server_info.set_studio_secret(body["studio_secret"])
+    if "backup_phrase" in changed:
+        server_info.set_backup_phrase(body["backup_phrase"])
+    if "add_archive" in changed:
+        server_info.add_archive(body["add_archive"])
+    if "remove_archive" in changed:
+        server_info.remove_archive(body["remove_archive"])
+    audit(ctx.user_id, "SERVER_CHANGED", "server", None, {"names": changed}, ctx)
+    return server_view()
+
+
+# --- Première mise en route ---------------------------------------------------------------
+def _same_pc(request) -> bool:
+    """Depuis ce PC, et pas depuis une page d'un autre site ouverte dans son navigateur."""
+    origin = request.META.get("HTTP_ORIGIN")
+    if origin and urllib.parse.urlsplit(origin).hostname not in ("127.0.0.1", "localhost", "::1"):
+        return False
+    return _local(client_ip(request))
+
+
+def first_setup(request):
+    needed = not m.UserRole.objects.filter(role="admin").exists()
+    if request.method == "GET":
+        here = _same_pc(request)
+        return reply({"needs_setup": needed, "here": here,
+                      "addresses": server_info.addresses() if needed and here else [],
+                      "public_url": settings.CONF["public_url"] if needed and here else ""})
+    if not _same_pc(request):
+        raise fail(403, "La première mise en route se fait sur le PC du serveur : "
+                        "http://127.0.0.1:%s/console/" % settings.CONF["http_port"], "setup_local_only")
+    if not needed:
+        raise fail(409, "Le serveur a déjà un administrateur.", "setup_done")
+    body = body_object(request)
+    email = str(body.get("email") or "").strip().lower()
+    password = str(body.get("password") or "")
+    if "@" not in email or len(email) > 200:
+        raise fail(400, "Adresse e-mail invalide.")
+    if len(password) < 10 or len(password) > 200:
+        raise fail(400, "Le mot de passe compte au moins 10 caractères.")
+    if body.get("public_url"):
+        server_info.set_address(body["public_url"])
+    with transaction.atomic():
+        user = m.AuthUser.objects.filter(email=email).first()
+        if user is None:
+            user = auth.create_user(email, password, {}, role="admin")
+        else:
+            user.password, user.banned, user.legacy = make_password(password), False, False
+            user.save()
+        m.UserRole.objects.get_or_create(user_id=user.id, role="admin")
+        m.Profile.objects.filter(id=user.id).update(otp_verified=True)
+    audit(user.id, "SERVER_FIRST_SETUP", "auth_users", user.id)
+    return reply({"ok": True})
 
 
 def settings_view() -> dict:
@@ -345,6 +455,8 @@ def change_settings(request, ctx) -> dict:
 
 def view(request, path: str):
     method = request.method
+    if path == "setup" and method in ("GET", "POST"):
+        return first_setup(request)
     if path == "session" and method == "POST":
         return open_console(request)
     if path == "refresh" and method == "POST":
@@ -380,7 +492,7 @@ def view(request, path: str):
     if route == ("PATCH", "users", 2):
         return reply(change_user(request, ctx, parts[1]))
     if route == ("GET", "tables", 1):
-        return reply([{"name": n, "rows": t.model.objects.count()} for n, t in TABLES.items()])
+        return reply(table_list())
     if route == ("GET", "tables", 2):
         return reply(table_page(request, ctx, parts[1]))
     if route == ("DELETE", "tables", 3):
@@ -391,6 +503,16 @@ def view(request, path: str):
                       .values_list("id", "email"))
         return reply([{"created_at": r.created_at, "actor": emails.get(r.actor_id), "action": r.action,
                        "entity_type": r.entity_type, "entity_id": r.entity_id, "ip": r.ip_address} for r in rows])
+    if route == ("GET", "schema", 1):
+        return reply(database_schema())
+    if route == ("POST", "sql", 1):
+        return reply(run_sql(request, ctx))
+    if route == ("PUT", "access", 1):
+        return reply(change_access(request, ctx))
+    if route == ("GET", "server", 1):
+        return reply(server_view())
+    if route == ("PUT", "server", 1):
+        return reply(change_server(request, ctx))
     if route == ("GET", "settings", 1):
         return reply(settings_view())
     if route == ("PUT", "settings", 1):

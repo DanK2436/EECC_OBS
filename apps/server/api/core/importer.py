@@ -9,6 +9,7 @@ from core import config
 from core import models as m
 from core import query as q
 from core.policies import TABLES
+from core.server_info import move_addresses
 from core.storage import BUCKETS, files_root, safe_parts
 from core.web import ApiError
 
@@ -126,22 +127,6 @@ def bucket_files(source: Source, bucket: str, prefix: str, say) -> int:
         if len(entries) < 100:
             return count
         offset += 100
-
-
-def move_addresses(old: str, new: str) -> int:
-    """Les liens enregistrés pointent désormais vers ce serveur."""
-    changed = 0
-    for name in ("sermons", "media_assets", "platform_replays", "audio_summaries", "short_videos",
-                 "event_banners", "photo_albums", "album_photos", "events", "profiles", "studio_live"):
-        model = TABLES[name].model
-        texts = [f.attname for f in model._meta.concrete_fields if f.get_internal_type() == "TextField"]
-        for row in model.objects.all().iterator():
-            updates = {f: getattr(row, f).replace(old, new) for f in texts
-                       if isinstance(getattr(row, f), str) and old in getattr(row, f)}
-            if updates:
-                model.objects.filter(pk=row.pk).update(**updates)
-                changed += 1
-    return changed
 
 
 def run(url: str, service_key: str, anon_key: str, say, with_files: bool = True) -> None:

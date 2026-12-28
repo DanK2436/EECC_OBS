@@ -29,6 +29,7 @@ class LiveWatchService : Service() {
     private val main = Handler(Looper.getMainLooper())
     private var notifier: LiveNotifier? = null
     private var watcher: LiveFeedWatcher? = null
+    private var watched: Pair<String, String>? = null
     private var wakeLock: PowerManager.WakeLock? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
 
@@ -66,6 +67,8 @@ class LiveWatchService : Service() {
             stopSelf()
             return START_NOT_STICKY
         }
+        // L'adresse du serveur a pu changer depuis que la veille tourne.
+        if (watched != null && watched != url to apiKey) stopWatching()
         if (watcher == null) startWatching(url, apiKey)
         isRunning = true
         return START_STICKY
@@ -79,9 +82,11 @@ class LiveWatchService : Service() {
             apiKey = apiKey,
             lastId = LiveWatch.lastFeedId(appContext),
             onEvent = { event -> main.post { handle(event) } },
-            onLastId = { id -> LiveWatch.setLastFeedId(appContext, id) },
+            // Une veille en train de s'arrêter n'écrit pas son numéro pour le nouveau serveur.
+            onLastId = { id -> if (LiveWatch.url(appContext) == url) LiveWatch.setLastFeedId(appContext, id) },
         )
         watcher = w
+        watched = url to apiKey
         w.start()
         registerNetworkCallback()
     }
@@ -127,10 +132,10 @@ class LiveWatchService : Service() {
         }
     }
 
-    override fun onDestroy() {
-        isRunning = false
+    private fun stopWatching() {
         watcher?.stop()
         watcher = null
+        watched = null
         networkCallback?.let {
             try {
                 (getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager).unregisterNetworkCallback(it)
@@ -139,6 +144,11 @@ class LiveWatchService : Service() {
             }
         }
         networkCallback = null
+    }
+
+    override fun onDestroy() {
+        isRunning = false
+        stopWatching()
         wakeLock?.let { if (it.isHeld) it.release() }
         wakeLock = null
         main.removeCallbacksAndMessages(null)

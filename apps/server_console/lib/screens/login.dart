@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 
 import '../api.dart';
 import '../widgets.dart';
+import 'setup.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.api});
@@ -21,6 +22,22 @@ class _LoginScreenState extends State<LoginScreen> {
   bool _busy = false;
   String? _secret;
   String? _error;
+  Map<String, dynamic>? _setup;
+
+  @override
+  void initState() {
+    super.initState();
+    _checkSetup();
+  }
+
+  Future<void> _checkSetup() async {
+    try {
+      final data = await widget.api.open('GET', 'setup') as Map<String, dynamic>;
+      if (mounted && data['needs_setup'] == true) setState(() => _setup = data);
+    } on ApiFailure {
+      // Serveur injoignable : la connexion le dira.
+    }
+  }
 
   @override
   void dispose() {
@@ -60,6 +77,18 @@ class _LoginScreenState extends State<LoginScreen> {
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     final secret = _secret;
+    final setup = _setup;
+    if (setup != null && setup['here'] == true) {
+      return SetupScreen(
+        api: widget.api,
+        address: setup['public_url'] as String? ?? '',
+        addresses: (setup['addresses'] as List).cast<String>(),
+        onDone: (email) => setState(() {
+          _email.text = email;
+          _setup = null;
+        }),
+      );
+    }
     return Scaffold(
       body: Center(
         child: SingleChildScrollView(
@@ -74,6 +103,12 @@ class _LoginScreenState extends State<LoginScreen> {
                 const SizedBox(height: 4),
                 const Text('Réservé à l’administration', textAlign: TextAlign.center),
                 const SizedBox(height: 24),
+                if (setup != null) ...[
+                  const Banner_(
+                      text: 'Aucun administrateur. La première mise en route se fait sur le PC du serveur, '
+                          'à l’adresse http://127.0.0.1/console/'),
+                  const SizedBox(height: 12),
+                ],
                 TextField(
                   controller: _email,
                   autofillHints: const [AutofillHints.username],

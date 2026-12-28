@@ -37,7 +37,7 @@ const MAX_PER_ADDRESS: u32 = 600;
 const UPLOAD_LIMIT: u64 = 5 * 1024 * 1024 * 1024;
 const BODY_LIMIT: u64 = 2 * 1024 * 1024;
 const PROGRAM_PLAYLIST: &str = "/storage/v1/object/public/live/program/index.m3u8";
-const API: [&str; 5] = ["/auth/v1/", "/rest/v1/", "/functions/v1/", "/storage/v1/", "/admin/v1/"];
+const API: [&str; 6] = ["/auth/v1/", "/rest/v1/", "/functions/v1/", "/storage/v1/", "/admin/v1/", "/eecc/"];
 
 struct App {
     config: Arc<Config>,
@@ -330,10 +330,9 @@ async fn route(app: Arc<App>, request: Request<Incoming>, ip: IpAddr, secure: bo
         if let Some(rest) = path.strip_prefix("/archive/") {
             let Some(parts) = util::safe_parts(rest).filter(|p| p.len() == 2 && p[1] == "replay.mp4") else { return missing() };
             // Un direct masqué dans la console n'est plus lisible, même avec son adresse.
-            if !app.config.archive_dir.join(&parts[0]).join("public").is_file() {
-                return missing();
-            }
-            return static_file(&app.config.archive_dir, &parts, &method, range, "public, max-age=600").await;
+            let root = app.config.archive_dirs().into_iter().find(|d| d.join(&parts[0]).join("public").is_file());
+            let Some(root) = root else { return missing() };
+            return static_file(&root, &parts, &method, range, "public, max-age=600").await;
         }
         if path == "/" || path == "/console" {
             return redirect("/console/", StatusCode::TEMPORARY_REDIRECT);
@@ -550,10 +549,13 @@ async fn listen(address: &str, port: u16) -> Result<TcpListener, String> {
 
 pub async fn run(config: Config) -> Result<(), String> {
     let config = Arc::new(config);
-    for folder in [&config.files_dir, &config.live_dir, &config.archive_dir] {
-        std::fs::create_dir_all(folder).map_err(|e| format!("{} : {e}", folder.display()))?;
+    std::fs::create_dir_all(&config.live_dir).map_err(|e| format!("{} : {e}", config.live_dir.display()))?;
+    // Un disque de stockage débranché ne doit pas empêcher tout le serveur de démarrer.
+    for folder in config.archive_dirs().into_iter().chain([config.files_dir.join("live")]) {
+        if let Err(e) = std::fs::create_dir_all(&folder) {
+            crate::log!("ATTENTION : {} inaccessible ({e}). Le disque est-il branché ?", folder.display());
+        }
     }
-    std::fs::create_dir_all(config.files_dir.join("live")).map_err(|e| e.to_string())?;
     let backend: Backend = Client::builder(TokioExecutor::new())
         .pool_idle_timeout(Duration::from_secs(5))
         .pool_timer(TokioTimer::new())

@@ -3,8 +3,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from core import dynamic
 from core import query as q
-from core.policies import TABLES
 from core.web import Throttle, body_json, empty, identify, reply, rest_error
 
 comments = Throttle(10, 60)
@@ -29,7 +29,7 @@ def serialize(table, row, select: list, ctx) -> dict:
 
 def _embed(table, row, node, ctx):
     """Ligne liée (une) ou lignes liées (plusieurs), avec les règles de leur propre table."""
-    child = TABLES.get(node.name)
+    child = dynamic.table(node.name)
     if child is None:
         raise rest_error(400, "PGRST200", f"Could not find a relationship with '{node.name}'")
     allowed = child.read(ctx)
@@ -38,13 +38,13 @@ def _embed(table, row, node, ctx):
             key = getattr(row, f.attname)
             if key is None or allowed is None:
                 return None
-            found = child.model.objects.filter(allowed, pk=key).first()
+            found = dynamic.objects(child.model).filter(allowed, pk=key).first()
             return serialize(child, found, node.children, ctx) if found else None
     for f in child.model._meta.concrete_fields:
         if f.is_relation and f.related_model is table.model:
             if allowed is None:
                 return []
-            rows = child.model.objects.filter(allowed, **{f.attname: row.pk})[:1000]
+            rows = dynamic.objects(child.model).filter(allowed, **{f.attname: row.pk})[:1000]
             return [serialize(child, r, node.children, ctx) for r in rows]
     raise rest_error(400, "PGRST200",
                      f"Could not find a relationship between '{table.model._meta.db_table}' and '{node.name}'")
@@ -117,16 +117,23 @@ def _change(table, ctx, row, values: dict) -> None:
         forbidden = [k for k, v in values.items() if k not in table.own_columns and getattr(row, k) != v]
         if forbidden:
             raise rest_error(403, "42501", f"permission denied for column {forbidden[0]}")
-    for name, value in values.items():
-        if name != table.model._meta.pk.attname:
-            setattr(row, name, value)
+    changes = {k: v for k, v in values.items() if k != table.model._meta.pk.attname}
+    for name, value in changes.items():
+        setattr(row, name, value)
     if "updated_at" in q.columns(table.model):
         row.updated_at = timezone.now()
     # Changer de propriétaire reviendrait à écrire chez quelqu'un d'autre.
     if not ctx.has("admin") and "user_id" in values and row.user_id != ctx.user_id:
         raise _denied(table)
     _check_row(table, row)
-    row.save()
+    if table.custom:
+        if "updated_at" in q.columns(table.model):
+            changes["updated_at"] = row.updated_at
+        if changes:
+            table.model.objects.filter(pk=row.pk).update(**changes)
+    else:
+        row.save()
+        dynamic.write_columns(table.model, row.pk, dynamic.split_values(table.model, changes)[1])
 
 
 def _insert(table, ctx, request) -> list:
@@ -148,7 +155,7 @@ def _insert(table, ctx, request) -> list:
             values = _values(table, ctx, data)
             existing = None
             if (merge or ignore) and all(c in values for c in conflict):
-                existing = table.model.objects.filter(**{c: values[c] for c in conflict}).first()
+                existing = dynamic.objects(table.model).filter(**{c: values[c] for c in conflict}).first()
             if existing is not None:
                 if ignore:
                     continue
@@ -158,21 +165,29 @@ def _insert(table, ctx, request) -> list:
                 _change(table, ctx, existing, values)
                 written.append(existing)
                 continue
-            row = table.model(**values)
+            base, extra = dynamic.split_values(table.model, values)
+            row = table.model(**base)
             # Le droit d'abord : un intrus n'apprend pas quelles colonnes existent.
             if not table.insert(ctx, row):
                 raise _denied(table)
+            if table.custom:
+                # La base décide de ce qui manque : elle a ses valeurs par défaut.
+                written.append(dynamic.insert(table.model, values))
+                continue
             _missing(table, values)
             _throttle(table, ctx)
             _check_row(table, row)
             row.save(force_insert=True)
+            if table.model.__dict__.get("_eecc_extra"):
+                dynamic.write_columns(table.model, row.pk, extra)
+                row = dynamic.objects(table.model).get(pk=row.pk)
             written.append(row)
     return written
 
 
 def view(request, table_name: str):
     ctx = identify(request)
-    table = TABLES.get(table_name)
+    table = dynamic.table(table_name)
     if table is None:
         raise rest_error(404, "PGRST205", f"Could not find the table 'public.{table_name}'")
     prefer = request.META.get("HTTP_PREFER", "")
@@ -184,7 +199,7 @@ def view(request, table_name: str):
         allowed = table.read(ctx)
         rows = []
         if allowed is not None:
-            found = table.model.objects.filter(allowed & parsed.filters)
+            found = dynamic.objects(table.model).filter(allowed & parsed.filters)
             found = found.order_by(*parsed.order) if parsed.order else found.order_by("pk")
             rows = [serialize(table, r, parsed.select, ctx)
                     for r in found[parsed.offset:parsed.offset + parsed.limit]]
@@ -205,11 +220,14 @@ def view(request, table_name: str):
         shown = []
         with transaction.atomic():
             rows = [] if allowed is None else list(
-                table.model.objects.filter(Q(allowed) & parsed.filters)[:1000])
+                dynamic.objects(table.model).filter(Q(allowed) & parsed.filters)[:1000])
             if method == "PATCH":
                 values = _values(table, ctx, body_json(request))
                 for row in rows:
                     _change(table, ctx, row, values)
+                if table.custom or table.model.__dict__.get("_eecc_extra"):
+                    keys = [row.pk for row in rows]
+                    rows = list(dynamic.objects(table.model).filter(pk__in=keys))
                 shown = [serialize(table, r, parsed.select, ctx) for r in rows]
             else:
                 shown = [serialize(table, r, parsed.select, ctx) for r in rows]

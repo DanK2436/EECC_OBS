@@ -5,13 +5,133 @@ using System.Text.Json;
 namespace EeccStudio.Broadcast;
 
 /// <summary>
-/// Même projet Supabase que l'application EECC TV.
-/// La clé publiable est celle déjà livrée dans l'application. La clé service, si elle est définie, reste prioritaire.
+/// Le serveur auquel la régie parle : le même que l'application EECC TV.
+/// Par défaut le projet Supabase ; sinon le serveur EECC dont l'adresse est saisie dans
+/// Paramètres → Serveur. Les variables Windows EECC_SUPABASE_* restent prioritaires.
+/// La clé publiable est celle déjà livrée dans l'application.
 /// </summary>
 public static class EeccCloud
 {
     public const string ProjectUrl = "https://rwojdiomftillhsamjal.supabase.co";
     public const string PublishableKey = "sb_publishable_GjqG64b82uXaDQzGJmo3Aw_pIcpjxKb";
+
+    private static string _settingsPath = Path.Combine(
+        Environment.GetFolderPath(Environment.SpecialFolder.ApplicationData), "EECC_Studio", "serveur.json");
+    private static (string Url, string Key)? _saved;
+    private static bool _read;
+
+    /// <summary>Le fichier où l'adresse saisie est gardée.</summary>
+    public static string SettingsPath
+    {
+        get => _settingsPath;
+        set
+        {
+            _settingsPath = value;
+            _read = false;
+        }
+    }
+
+    /// <summary>Vrai si l'adresse est imposée par la variable Windows EECC_SUPABASE_URL.</summary>
+    public static bool ForcedByEnvironment =>
+        !string.IsNullOrWhiteSpace(Environment.GetEnvironmentVariable("EECC_SUPABASE_URL"));
+
+    /// <summary>Le serveur saisi dans les paramètres, s'il y en a un.</summary>
+    public static (string Url, string Key)? Saved
+    {
+        get
+        {
+            if (_read)
+                return _saved;
+            _saved = null;
+            try
+            {
+                if (File.Exists(SettingsPath))
+                {
+                    using var json = JsonDocument.Parse(File.ReadAllText(SettingsPath));
+                    var url = json.RootElement.GetProperty("url").GetString();
+                    var key = json.RootElement.GetProperty("key").GetString();
+                    if (!string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(key))
+                        _saved = (url, key);
+                }
+            }
+            catch (Exception e) when (e is IOException or JsonException or KeyNotFoundException
+                                          or InvalidOperationException or UnauthorizedAccessException)
+            {
+                // Fichier abîmé : la régie revient au réglage par défaut plutôt que de s'arrêter.
+            }
+            _read = true;
+            return _saved;
+        }
+    }
+
+    public static void Save(string url, string key)
+    {
+        Directory.CreateDirectory(Path.GetDirectoryName(SettingsPath)!);
+        File.WriteAllText(SettingsPath, JsonSerializer.Serialize(new { url, key }));
+        _read = false;
+    }
+
+    public static void Forget()
+    {
+        File.Delete(SettingsPath);
+        _read = false;
+    }
+
+    /// <summary>« 192.168.1.20 » devient « http://192.168.1.20 ». Hors du réseau local, https.</summary>
+    public static string NormalizeAddress(string text)
+    {
+        var typed = (text ?? "").Trim().TrimEnd('/');
+        if (typed.Length > 0 && !typed.Contains("://", StringComparison.Ordinal))
+        {
+            var bare = typed.Split('/', ':')[0];
+            typed = (IsLocalHost(bare) ? "http://" : "https://") + typed;
+        }
+        if (!Uri.TryCreate(typed, UriKind.Absolute, out var uri) ||
+            (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps) ||
+            uri.AbsolutePath != "/" || uri.Query.Length > 0 || uri.UserInfo.Length > 0 || uri.Host.Length == 0)
+            throw new ArgumentException("Adresse attendue : http://192.168.1.20 ou https://api.mon-eglise.org");
+        if (uri.Scheme == Uri.UriSchemeHttp && !IsLocalHost(uri.Host))
+            throw new ArgumentException("Hors du réseau de l'église, l'adresse doit commencer par https:// " +
+                                        "(sinon les mots de passe circuleraient en clair).");
+        return uri.GetLeftPart(UriPartial.Authority);
+    }
+
+    /// <summary>Une adresse qui ne désigne quelque chose que sur ce PC ou ce réseau.</summary>
+    public static bool IsLocalHost(string host)
+    {
+        if (System.Net.IPAddress.TryParse(host, out var ip) && ip.AddressFamily == System.Net.Sockets.AddressFamily.InterNetwork)
+        {
+            var b = ip.GetAddressBytes();
+            return b[0] == 10 || b[0] == 127 || (b[0] == 172 && b[1] >= 16 && b[1] <= 31) ||
+                   (b[0] == 192 && b[1] == 168) || (b[0] == 169 && b[1] == 254);
+        }
+        return !host.Contains('.') || host.EndsWith(".local", StringComparison.OrdinalIgnoreCase) ||
+               host.EndsWith(".lan", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>Demande au serveur sa clé publique : l'adresse suffit à la personne.</summary>
+    public static async Task<(string Url, string Key)> DiscoverAsync(
+        string address, HttpMessageHandler? handler = null, CancellationToken cancellationToken = default)
+    {
+        var url = NormalizeAddress(address);
+        using var http = handler == null ? new HttpClient() : new HttpClient(handler, false);
+        http.Timeout = TimeSpan.FromSeconds(8);
+        try
+        {
+            var body = await http.GetStringAsync(url + "/eecc/serveur", cancellationToken);
+            using var json = JsonDocument.Parse(body);
+            var key = json.RootElement.GetProperty("anon_key").GetString();
+            if (json.RootElement.GetProperty("name").GetString() == "EECC" && !string.IsNullOrWhiteSpace(key))
+                return (url, key);
+        }
+        catch (Exception e) when (e is HttpRequestException or JsonException or KeyNotFoundException
+                                      or InvalidOperationException or TaskCanceledException)
+        {
+            throw new InvalidOperationException(
+                $"Aucun serveur EECC ne répond à {url}. Vérifiez l'adresse et que le serveur est allumé.", e);
+        }
+        throw new InvalidOperationException($"{url} n'est pas un serveur EECC.");
+    }
 
     public static (string Url, string Key) Resolve()
     {
@@ -19,6 +139,9 @@ public static class EeccCloud
         var service = Environment.GetEnvironmentVariable("EECC_SUPABASE_SERVICE_KEY");
         if (!string.IsNullOrWhiteSpace(url) && !string.IsNullOrWhiteSpace(service))
             return (url.TrimEnd('/'), service.Trim());
+
+        if (string.IsNullOrWhiteSpace(url) && Saved is { } server)
+            return server;
 
         var anon = Environment.GetEnvironmentVariable("EECC_SUPABASE_ANON_KEY");
         return (string.IsNullOrWhiteSpace(url) ? ProjectUrl : url.TrimEnd('/'),

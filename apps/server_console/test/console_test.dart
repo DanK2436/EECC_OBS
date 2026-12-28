@@ -44,6 +44,17 @@ void main() {
       'backups': {'items': [], 'encrypted': false},
       'audit': [{'action': 'CONSOLE_LOGIN', 'actor': 'a@b.org', 'created_at': null, 'entity_type': 'auth_users'}],
       'bans': [],
+      'setup': {'needs_setup': false, 'here': false, 'addresses': [], 'public_url': ''},
+      'schema': {'tables': [
+        {'name': 'annonces', 'rows': 1, 'kind': 'personnelle', 'read': 'admin', 'write': 'admin',
+          'columns': [{'name': 'id', 'type': 'uuid', 'key': true}]}]},
+      'server': {'public_url': 'http://192.168.1.20', 'addresses': ['http://192.168.1.20'], 'anon_key': 'k',
+        'studio_secret_set': false, 'backup_encrypted': false, 'storage': {
+          'drives': [{'root': 'D:\\', 'label': 'Archives', 'total_bytes': 1e12, 'free_bytes': 9e11}],
+          'files': {'path': 'D:\\EECC\\files', 'available': true, 'total_bytes': 1e12, 'free_bytes': 9e11},
+          'archives': [{'path': 'D:\\EECC\\archive', 'available': true, 'total_bytes': 1e12, 'free_bytes': 9e11},
+            {'path': 'E:\\directs', 'available': false, 'total_bytes': null, 'free_bytes': null}],
+          'backups': {'path': 'D:\\EECC\\sauvegardes'}}},
     };
     final api = Api(
       base: Uri.parse('http://serveur/console/'),
@@ -55,6 +66,14 @@ void main() {
           return json({'access_token': 'a', 'refresh_token': 'r', 'user': {'email': body['email']}});
         }
         if (path == 'logout') return json({'ok': true});
+        if (path == 'setup') return json(pages['setup']!);
+        if (path == 'sql') {
+          final body = jsonDecode(request.body) as Map<String, dynamic>;
+          return json(body['confirm'] == true
+              ? {'wrote': true, 'backup': 'avant-sql-1.eecc', 'results': [{'columns': [], 'rows': [], 'affected': 2}]}
+              : {'wrote': false, 'confirm': ['supprime des lignes de « annonces »'],
+                  'results': [{'columns': [], 'rows': [], 'affected': 2}]});
+        }
         expect(request.headers['Authorization'], 'Bearer a');
         return json(pages[path] ?? {'error': 'inconnu $path'}, pages.containsKey(path) ? 200 : 404);
       }),
@@ -79,13 +98,30 @@ void main() {
         (Icons.video_library_outlined, 'Visible dans EECC TV'),
         (Icons.people_outline, 'A'),
         (Icons.table_chart_outlined, 'Table'),
+        (Icons.terminal, 'Exécuter'),
+        (Icons.dns_outlined, 'Adresse du serveur'),
         (Icons.tune, 'Rediffusion du direct vers d’autres plateformes'),
         (Icons.shield_outlined, 'Adresses bloquées'),
       ]) {
-        await tester.tap(find.byIcon(icon));
+        if (size.width < 720) {
+          await tester.tap(find.byTooltip('Open navigation menu'));
+          await tester.pumpAndSettle();
+        }
+        await tester.tap(find.byIcon(icon).first);
         await tester.pumpAndSettle();
         expect(find.text(expected), findsWidgets, reason: '$size $expected');
         expect(tester.takeException(), isNull, reason: '$size $expected');
+        if (icon == Icons.terminal) {
+          // Ce qui supprime est d'abord annoncé, puis exécuté seulement après accord.
+          await tester.enterText(find.byType(TextField).first, 'DELETE FROM annonces');
+          await tester.tap(find.text('Exécuter'));
+          await tester.pumpAndSettle();
+          expect(find.textContaining('2 ligne(s) concernée(s)'), findsOneWidget);
+          await tester.tap(find.widgetWithText(FilledButton, 'Exécuter').last);
+          await tester.pumpAndSettle();
+          expect(find.textContaining('avant-sql-1.eecc'), findsOneWidget);
+          expect(tester.takeException(), isNull, reason: '$size confirmation');
+        }
       }
       await tester.tap(find.byIcon(Icons.logout));
       await tester.pumpAndSettle();

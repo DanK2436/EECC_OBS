@@ -42,8 +42,12 @@ object LiveWatch {
     }
 
     fun saveConfig(context: Context, url: String, apiKey: String) {
-        prefs(context).edit()
-            .putString(KEY_URL, url.trim().trimEnd('/'))
+        val address = url.trim().trimEnd('/')
+        val previous = prefs(context).getString(KEY_URL, null)
+        val editor = prefs(context).edit()
+        // Chaque serveur numérote ses annonces : avec un autre serveur, on repart de zéro.
+        if (previous != null && previous != address) editor.remove(KEY_LAST_ID)
+        editor.putString(KEY_URL, address)
             .putString(KEY_API_KEY, apiKey.trim())
             .apply()
     }

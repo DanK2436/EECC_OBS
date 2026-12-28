@@ -29,8 +29,76 @@ namespace EeccStudio
             LoadSettings();
         }
 
+        private void ShowServer(string? note = null)
+        {
+            var (url, _) = EeccCloud.Resolve();
+            var forced = EeccCloud.ForcedByEnvironment;
+            TxtServerStatus.Text = note ?? (forced
+                ? $"Adresse imposée par la variable Windows EECC_SUPABASE_URL : {url}"
+                : EeccCloud.Saved is null ? "Serveur utilisé : Supabase." : $"Serveur utilisé : {url}");
+            TxtServerAddress.IsEnabled = BtnServerSave.IsEnabled = !forced;
+            BtnServerForget.IsEnabled = !forced && EeccCloud.Saved is not null;
+            TxtCloudStreamUrl.Text = $"Relais Cloud : {PublicProgramRelay.PlaybackUrl}";
+        }
+
+        private bool LiveInProgress()
+        {
+            if (!EeccTvCatalog.IsLiveAnnounced)
+                return false;
+            ShowServer("Un direct est en cours : changez de serveur après l'avoir arrêté.");
+            return true;
+        }
+
+        private async void BtnServerSave_Click(object sender, RoutedEventArgs e)
+        {
+            if (LiveInProgress())
+                return;
+            BtnServerSave.IsEnabled = false;
+            TxtServerStatus.Text = "Recherche du serveur…";
+            try
+            {
+                var (url, key) = await EeccCloud.DiscoverAsync(TxtServerAddress.Text);
+                EeccCloud.Save(url, key);
+                TxtServerAddress.Text = url;
+                ShowServer($"Serveur trouvé et enregistré : {url}");
+            }
+            catch (Exception ex) when (ex is ArgumentException or InvalidOperationException
+                                           or IOException or UnauthorizedAccessException)
+            {
+                ShowServer(ex.Message);
+            }
+            finally
+            {
+                BtnServerSave.IsEnabled = !EeccCloud.ForcedByEnvironment;
+            }
+        }
+
+        private void BtnServerForget_Click(object sender, RoutedEventArgs e)
+        {
+            if (LiveInProgress())
+                return;
+            EeccCloud.Forget();
+            TxtServerAddress.Text = "";
+            ShowServer();
+        }
+
+        private void BtnCopyStudioSecret_Click(object sender, RoutedEventArgs e)
+        {
+            try
+            {
+                Clipboard.SetText(StudioSecret.Current);
+                ShowServer("Code de la régie copié. Collez-le dans la console du serveur, puis copiez autre chose.");
+            }
+            catch (System.Runtime.InteropServices.COMException)
+            {
+                ShowServer("Le presse-papiers est occupé : réessayez.");
+            }
+        }
+
         private void LoadSettings()
         {
+            TxtServerAddress.Text = EeccCloud.Saved?.Url ?? "";
+            ShowServer();
             TxtCloudStreamUrl.Text = $"Relais Cloud : {PublicProgramRelay.PlaybackUrl}";
             TxtChurchName.Text = _server.ChurchName;
             TxtProgramTitle.Text = _server.ProgramTitle;

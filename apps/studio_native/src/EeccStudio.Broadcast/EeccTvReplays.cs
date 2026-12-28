@@ -41,11 +41,11 @@ public static class EeccTvReplays
         _ => "Autre site",
     };
 
-    /// <summary>Vrai si le lien peut être publié (https et adresse complète).</summary>
+    /// <summary>Vrai si le lien peut être publié : https, ou une vidéo de notre propre serveur.</summary>
     public static bool IsValidLink(string url) =>
         Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) &&
-        uri.Scheme == Uri.UriSchemeHttps &&
-        uri.Host.Contains('.', StringComparison.Ordinal);
+        ((uri.Scheme == Uri.UriSchemeHttps && uri.Host.Contains('.', StringComparison.Ordinal)) ||
+         url.Trim().StartsWith(EeccCloud.Resolve().Url + "/", StringComparison.OrdinalIgnoreCase));
 
     public static async Task<IReadOnlyList<ReplayLink>> ListAsync(CancellationToken cancellationToken = default)
     {

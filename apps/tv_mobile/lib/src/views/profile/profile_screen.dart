@@ -3,8 +3,10 @@ import '../../constants/colors.dart';
 import '../../constants/config.dart';
 import '../../services/auth_service.dart';
 import '../../services/live_watch_service.dart';
+import '../../services/server_settings.dart';
 import '../auth/auth_screen.dart';
 import '../donation/donation_modal.dart';
+import '../shared/server_dialog.dart';
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key});
@@ -204,6 +206,15 @@ class _ProfileScreenState extends State<ProfileScreen> with WidgetsBindingObserv
                 subtitle: 'Autoriser EECC TV à rester active en arrière-plan (batterie)',
                 onTap: () => _liveWatch.requestBatteryExclusion(),
               ),
+            _buildMenuTile(
+              icon: Icons.dns_outlined,
+              title: 'Adresse du serveur',
+              subtitle: ServerSettings.isCustom ? ServerSettings.url : 'Serveur d’origine',
+              onTap: () async {
+                await showServerDialog(context);
+                if (mounted) setState(() {});
+              },
+            ),
             if (user != null)
               _buildMenuTile(
                 icon: Icons.logout_rounded,

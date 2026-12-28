@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import '../../constants/colors.dart';
 import '../../services/auth_service.dart';
+import '../shared/server_dialog.dart';
 
 class AuthScreen extends StatefulWidget {
   final VoidCallback onAuthenticated;
@@ -287,6 +288,12 @@ class _AuthScreenState extends State<AuthScreen> {
                   child: const Text('Explorer d\'abord sans compte'),
                 ),
               ],
+              // Si le serveur a changé d'adresse, on ne peut pas se connecter pour la saisir.
+              if (!_awaitingOtp)
+                TextButton(
+                  onPressed: () => showServerDialog(context),
+                  child: const Text('Adresse du serveur'),
+                ),
             ],
           ),
         ),

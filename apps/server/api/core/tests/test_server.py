@@ -11,24 +11,26 @@ from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
-from django.test import TestCase
+from django.db import connection
+from django.test import TestCase, TransactionTestCase
 from django.utils import timezone
 
-from core import auth, backup, console, functions, rest, rpc
+from core import auth, backup, console, functions, rest, rpc, server_info, sqlconsole
 from core import models as m
 
 STUDIO = "secret-de-regie-pour-les-essais"
 PASSWORD = "Motdepasse-essai-1"
 
 
-class Server(TestCase):
+class Helpers:
     def setUp(self):
         self.saved = copy.deepcopy(settings.CONF)
         self.temp = tempfile.TemporaryDirectory()
         root = Path(self.temp.name)
         settings.CONF.update(
             studio_secret_sha256=hashlib.sha256(STUDIO.encode()).hexdigest(),
-            files_dir=str(root / "files"), archive_dir=str(root / "archive"),
+            files_dir=str(root / "files"), archive_dir=str(root / "archive"), backup_dir=str(root / "backups"),
+            extra_archive_dirs=[],
             internal_port=1)  # aucune passerelle pendant les essais
         for throttle in (auth.by_account, auth.by_address, auth.signups, rest.comments, rest.views,
                          rpc.view_limit, rpc.join_limit, functions.otp_per_minute, functions.otp_per_hour,
@@ -58,6 +60,10 @@ class Server(TestCase):
         for role in roles:
             m.UserRole.objects.create(user_id=session["user"]["id"], role=role)
         return session
+
+
+class Server(Helpers, TestCase):
+    pass
 
 
 class Accounts(Server):
@@ -364,3 +370,167 @@ class Import(Server):
             self.assertEqual(self.call("post", "/auth/v1/token?grant_type=password", credentials).status_code, 200)
         finally:
             importer.Source, importer.config.load, importer.config.data_dir, auth._legacy_password = real
+
+
+class Sql(Helpers, TransactionTestCase):
+    """L'éditeur SQL travaille sur ses propres connexions : il faut une base enregistrée."""
+
+    def tearDown(self):
+        with connection.cursor() as cursor:
+            cursor.execute("DROP TABLE IF EXISTS annonces")
+            cursor.execute("PRAGMA table_info(sermons)")
+            if any(c[1] == "langue" for c in cursor.fetchall()):
+                cursor.execute("ALTER TABLE sermons DROP COLUMN langue")
+        super().tearDown()
+
+    def admin(self):
+        """La première mise en route, puis la connexion avec Authenticator."""
+        credentials = {"email": "patron@essai.org", "password": PASSWORD}
+        self.assertEqual(self.call("post", "/admin/v1/setup", credentials, key="").status_code, 200)
+        secret = self.call("post", "/admin/v1/session", credentials).json()["secret"]
+        code = console.totp_code(secret, int(time.time()) // 30)
+        return self.call("post", "/admin/v1/session", {**credentials, "code": code}).json()["access_token"]
+
+    def sql(self, token, query, confirm=False):
+        return self.call("post", "/admin/v1/sql", {"query": query, "confirm": confirm}, token=token)
+
+    def test_first_setup_only_from_this_pc_and_only_once(self):
+        credentials = {"email": "patron@essai.org", "password": PASSWORD}
+        self.assertTrue(self.call("get", "/admin/v1/setup", key="").json()["needs_setup"])
+        far = self.call("post", "/admin/v1/setup", credentials, key="", **{"x-forwarded-for": "203.0.113.9"})
+        self.assertEqual(far.status_code, 403)
+        website = self.call("post", "/admin/v1/setup", credentials, key="", origin="https://site-malveillant.example")
+        self.assertEqual(website.status_code, 403)
+        self.assertFalse(m.AuthUser.objects.exists())
+        self.assertEqual(self.call("post", "/admin/v1/setup", credentials, key="",
+                                   origin="http://127.0.0.1").status_code, 200)
+        self.assertEqual(self.call("post", "/admin/v1/setup", {"email": "autre@essai.org", "password": PASSWORD},
+                                   key="").status_code, 409)
+        self.assertFalse(self.call("get", "/admin/v1/setup", key="").json()["needs_setup"])
+
+    def test_only_an_administrator_runs_sql(self):
+        self.assertEqual(self.sql(None, "SELECT 1").status_code, 403)
+        token = self.account("chef@essai.org", "admin")["access_token"]  # sans Authenticator
+        self.assertEqual(self.sql(token, "SELECT 1").status_code, 403)
+
+    def test_tables_created_in_sql_are_usable_by_the_applications(self):
+        token = self.admin()
+        made = self.sql(token, """
+            CREATE TABLE annonces (
+              id uuid PRIMARY KEY DEFAULT (gen_random_uuid()),
+              titre text NOT NULL,
+              ordre integer DEFAULT 5,
+              visible boolean DEFAULT 1,
+              creee_le timestamp DEFAULT (now())
+            );
+            INSERT INTO annonces (titre) VALUES ('Jeûne; prière -- ce soir');
+        """)
+        self.assertEqual(made.status_code, 200, made.content)
+        self.assertTrue(made.json()["wrote"])
+        self.assertTrue((Path(settings.CONF["backup_dir"]) / made.json()["backup"]).is_file())
+        read = self.sql(token, "SELECT titre, ordre FROM annonces").json()
+        self.assertFalse(read["wrote"])
+        self.assertEqual(read["results"][0]["rows"], [["Jeûne; prière -- ce soir", 5]])
+
+        # Fermée tant que personne ne l'ouvre.
+        self.assertEqual(self.call("get", "/rest/v1/annonces").json(), [])
+        self.assertEqual(self.call("post", "/rest/v1/annonces", {"titre": "x"}).status_code, 403)
+        opened = self.call("put", "/admin/v1/access",
+                           {"table": "annonces", "read": "everyone", "write": "members"}, token=token)
+        self.assertEqual(opened.status_code, 200, opened.content)
+        self.assertEqual(self.call("get", "/rest/v1/annonces?select=titre,visible&titre=like.*soir").json(),
+                         [{"titre": "Jeûne; prière -- ce soir", "visible": True}])
+        member = self.account()["access_token"]
+        added = self.call("post", "/rest/v1/annonces", {"titre": "Chorale"}, token=member,
+                          prefer="return=representation")
+        self.assertEqual(added.status_code, 201, added.content)
+        self.assertEqual(added.json()[0]["ordre"], 5)
+        self.assertIsNotNone(added.json()[0]["creee_le"])
+        ident = added.json()[0]["id"]
+        # Un fidèle ajoute, mais ne change ni ne supprime.
+        self.call("delete", f"/rest/v1/annonces?id=eq.{ident}", token=member)
+        changed = self.call("patch", f"/rest/v1/annonces?id=eq.{ident}", {"ordre": 1}, token=token,
+                            prefer="return=representation")
+        self.assertEqual(changed.json()[0]["ordre"], 1, changed.content)
+        self.assertEqual(len(self.call("get", "/rest/v1/annonces").json()), 2)
+        page = self.call("get", "/admin/v1/tables/annonces", token=token).json()
+        self.assertEqual(page["total"], 2)
+
+        dropped = self.sql(token, "DROP TABLE annonces")
+        self.assertIn("supprime la table « annonces »", dropped.json()["confirm"])
+        self.assertEqual(len(self.call("get", "/rest/v1/annonces").json()), 2)  # rien n'a bougé
+        self.assertTrue(self.sql(token, "DROP TABLE annonces", confirm=True).json()["wrote"])
+        self.assertEqual(self.call("get", "/rest/v1/annonces").status_code, 404)
+
+    def test_a_column_added_to_an_application_table_reaches_the_api(self):
+        token = self.admin()
+        added = self.sql(token, "ALTER TABLE sermons ADD COLUMN langue text DEFAULT 'fr'")
+        self.assertIn("(utilisée par les applications)", added.json()["confirm"][0])
+        self.assertTrue(self.sql(token, "ALTER TABLE sermons ADD COLUMN langue text DEFAULT 'fr'",
+                                 confirm=True).json()["wrote"])
+        written = self.call("post", "/rest/v1/sermons",
+                            {"title": "A", "speaker": "P", "date": "2026-12-28", "is_published": True},
+                            token=token, prefer="return=representation")
+        self.assertEqual(written.status_code, 201, written.content)
+        self.assertEqual(written.json()[0]["langue"], "fr")
+        ident = written.json()[0]["id"]
+        changed = self.call("patch", f"/rest/v1/sermons?id=eq.{ident}", {"langue": "ln"}, token=token,
+                            prefer="return=representation")
+        self.assertEqual(changed.json()[0]["langue"], "ln", changed.content)
+        self.assertEqual(len(self.call("get", "/rest/v1/sermons?langue=eq.ln").json()), 1)
+        self.assertEqual(len(self.call("get", "/rest/v1/sermons?langue=eq.fr").json()), 0)
+
+    def test_deleting_data_is_previewed_then_confirmed(self):
+        token = self.admin()
+        for title in ("un", "deux"):
+            m.Sermon.objects.create(title=title, speaker="P", date="2026-12-28")
+        asked = self.sql(token, "DELETE FROM sermons").json()
+        self.assertEqual(asked["results"][0]["affected"], 2)
+        self.assertEqual(m.Sermon.objects.count(), 2)
+        done = self.sql(token, "DELETE FROM sermons", confirm=True).json()
+        self.assertTrue(done["wrote"])
+        self.assertEqual(m.Sermon.objects.count(), 0)
+        self.assertTrue(m.AuditLog.objects.filter(action="SQL_WRITE").exists())
+
+    def test_what_sql_may_not_do(self):
+        token = self.admin()
+        target = (Path(self.temp.name) / "ailleurs.db").as_posix()
+        for query in (f"ATTACH DATABASE '{target}' AS autre", f"VACUUM INTO '{target}'",
+                      "PRAGMA writable_schema = ON", "PRAGMA journal_mode = DELETE", "COMMIT", "SELEC 1",
+                      "CREATE TABLE annonces (x int); COMMIT; DELETE FROM sermons"):
+            answer = self.sql(token, query, confirm=True)
+            self.assertEqual(answer.status_code, 400, f"{query} : {answer.content}")
+        self.assertFalse(Path(target).exists())
+        # Une instruction refusée annule tout le script.
+        self.assertEqual(self.sql(token, "SELECT * FROM annonces").status_code, 400)
+
+    def test_new_address_follows_the_stored_links(self):
+        token = self.admin()
+        settings.CONF["public_url"] = "http://192.168.1.20"
+        m.Sermon.objects.create(title="A", speaker="P", date="2026-12-28",
+                                podcast_url="http://192.168.1.20/storage/v1/object/public/podcasts/a.mp3")
+        saved = self.call("put", "/admin/v1/server", {"public_url": "https://api.eglise.org/"}, token=token)
+        self.assertEqual(saved.status_code, 200, saved.content)
+        self.assertEqual(saved.json()["public_url"], "https://api.eglise.org")
+        self.assertEqual(m.Sermon.objects.get().podcast_url,
+                         "https://api.eglise.org/storage/v1/object/public/podcasts/a.mp3")
+        bad = self.call("put", "/admin/v1/server", {"public_url": "api.eglise.org/chemin"}, token=token)
+        self.assertEqual(bad.status_code, 400)
+        opened = self.call("get", "/eecc/serveur", key="").json()
+        self.assertEqual((opened["url"], opened["anon_key"]),
+                         ("https://api.eglise.org", settings.CONF["anon_key"]))
+        self.assertNotIn(settings.CONF["service_key"], json.dumps(opened))
+
+    def test_another_disk_for_the_lives(self):
+        token = self.admin()
+        second = Path(self.temp.name) / "disque2"
+        added = self.call("put", "/admin/v1/server", {"add_archive": str(second)}, token=token)
+        self.assertEqual(added.status_code, 200, added.content)
+        self.assertTrue(second.is_dir())
+        self.assertIn(str(second), [a["path"] for a in added.json()["storage"]["archives"]])
+        (second / "20261228-100000").mkdir()
+        (second / "20261228-100000" / "session.json").write_text(json.dumps({"status": "ready"}), encoding="utf-8")
+        self.assertEqual([l["id"] for l in self.call("get", "/admin/v1/lives", token=token).json()],
+                         ["20261228-100000"])
+        kept = self.call("put", "/admin/v1/server", {"remove_archive": str(second)}, token=token)
+        self.assertEqual(kept.status_code, 409)

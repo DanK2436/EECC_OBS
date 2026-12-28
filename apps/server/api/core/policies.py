@@ -43,6 +43,8 @@ class Table:
     hidden: set = field(default_factory=set)
     # Colonnes qu'un utilisateur ordinaire peut changer sur ses propres lignes.
     own_columns: tuple = ()
+    # Table créée avec l'éditeur SQL.
+    custom: bool = False
 
 
 def public_content(model, *writers):

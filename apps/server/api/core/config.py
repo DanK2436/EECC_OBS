@@ -63,6 +63,9 @@ def defaults() -> dict:
         "files_dir": str(data / "files"),
         "live_dir": str(data / "live"),
         "archive_dir": str(data / "archive"),
+        # Dossiers de directs sur d'autres disques, utilisés quand le premier est plein.
+        "extra_archive_dirs": [],
+        "backup_dir": str(data / "backups"),
         "console_dir": str(SERVER_DIR / "console"),
         "legacy_supabase_url": "",
         "legacy_supabase_key": "",
@@ -81,6 +84,16 @@ def load(create: bool = False) -> dict:
     if full != saved:
         write_json(path, full)
     return full
+
+
+def archive_dirs(conf: dict) -> list:
+    """Le dossier principal des directs, puis ceux des autres disques."""
+    found = [Path(p) for p in [conf["archive_dir"], *conf.get("extra_archive_dirs", [])] if p]
+    # Le dossier de secours (disque du système) ne compte que s'il a servi.
+    spare = data_dir() / "archive"
+    if spare.is_dir():
+        found.append(spare)
+    return list(dict.fromkeys(found))
 
 
 def partners() -> dict:

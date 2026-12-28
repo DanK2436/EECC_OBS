@@ -35,9 +35,31 @@ pub struct Config {
     pub files_dir: PathBuf,
     pub live_dir: PathBuf,
     pub archive_dir: PathBuf,
+    pub extra_archive_dirs: Vec<PathBuf>,
     pub console_dir: PathBuf,
     #[serde(skip)]
     pub data_dir: PathBuf,
+}
+
+impl Config {
+    /// Le dossier principal des directs, puis ceux des autres disques.
+    pub fn archive_dirs(&self) -> Vec<PathBuf> {
+        let mut found: Vec<PathBuf> = Vec::new();
+        // Le dossier de secours (disque du système) ne compte que s'il a servi.
+        let spare = Some(self.data_dir.join("archive")).filter(|p| p.is_dir());
+        for path in std::iter::once(self.archive_dir.clone()).chain(self.extra_archive_dirs.iter().cloned()).chain(spare) {
+            if !path.as_os_str().is_empty() && !found.contains(&path) {
+                found.push(path);
+            }
+        }
+        found
+    }
+
+    /// Là où ce direct est rangé ; le dossier principal s'il n'existe encore nulle part.
+    pub fn archive_of(&self, id: &str) -> PathBuf {
+        let found = self.archive_dirs().into_iter().map(|d| d.join(id)).find(|p| p.is_dir());
+        found.unwrap_or_else(|| self.archive_dir.join(id))
+    }
 }
 
 /// EECC_DATA, sinon le premier dossier « data » trouvé en remontant depuis le programme.

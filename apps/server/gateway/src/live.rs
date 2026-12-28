@@ -357,15 +357,36 @@ fn read_json(path: &Path) -> Value {
     std::fs::read_to_string(path).ok().and_then(|t| serde_json::from_str(&t).ok()).unwrap_or_else(|| json!({}))
 }
 
+/// Le premier disque (dans l'ordre réglé) qui a encore de la place ; sinon le moins plein.
+fn archive_root(config: &Config) -> PathBuf {
+    const ROOM: u64 = 10 * 1024 * 1024 * 1024;
+    let mut best: Option<(u64, PathBuf)> = None;
+    for dir in config.archive_dirs() {
+        if std::fs::create_dir_all(&dir).is_err() {
+            crate::log!("ATTENTION : {} inaccessible, direct rangé ailleurs", dir.display());
+            continue;
+        }
+        let free = crate::util::free_bytes(&dir).unwrap_or(u64::MAX);
+        if free >= ROOM {
+            return dir;
+        }
+        if best.as_ref().is_none_or(|(most, _)| free > *most) {
+            best = Some((free, dir));
+        }
+    }
+    // Aucun disque de stockage joignable : le direct passe quand même, sur le disque du système.
+    best.map(|(_, dir)| dir).unwrap_or_else(|| config.data_dir.join("archive"))
+}
+
 fn start_session(config: &Arc<Config>, title: &str, speaker: &str) -> std::io::Result<Session> {
     let started = crate::util::now();
     let mut id = crate::util::stamp(started);
     let mut extra = 1;
-    while config.archive_dir.join(&id).exists() {
+    while config.archive_dirs().iter().any(|d| d.join(&id).exists()) {
         extra += 1;
         id = format!("{}-{extra}", crate::util::stamp(started));
     }
-    let archive = config.archive_dir.join(&id);
+    let archive = archive_root(config).join(&id);
     let live = config.live_dir.join(&id);
     std::fs::create_dir_all(archive.join("source"))?;
     std::fs::create_dir_all(&live)?;
@@ -410,24 +431,21 @@ fn segment_files(folder: &Path) -> Vec<PathBuf> {
     files
 }
 
+/// La durée annoncée par ffmpeg : « Duration: 00:01:02.50, … ».
 async fn duration_of(ffmpeg: &str, file: &Path) -> Option<f64> {
-    let exe = Path::new(ffmpeg);
-    let probe = match exe.parent().filter(|p| !p.as_os_str().is_empty()) {
-        Some(folder) => folder.join("ffprobe").to_string_lossy().into_owned(),
-        None => "ffprobe".into(),
-    };
-    let output = Command::new(probe)
-        .args(["-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0"])
-        .arg(file)
-        .output()
-        .await
-        .ok()?;
-    String::from_utf8_lossy(&output.stdout).trim().parse().ok()
+    let output = command(ffmpeg).args(["-hide_banner", "-i"]).arg(file).stdin(Stdio::null()).output().await.ok()?;
+    parse_duration(&String::from_utf8_lossy(&output.stderr))
+}
+
+fn parse_duration(text: &str) -> Option<f64> {
+    let clock = text.split("Duration: ").nth(1)?.split(',').next()?.trim();
+    let mut parts = clock.split(':').map(|p| p.parse::<f64>().ok());
+    Some(parts.next()?? * 3600.0 + parts.next()?? * 60.0 + parts.next()??)
 }
 
 /// Assemble la vidéo entière du direct et la déclare.
 pub async fn build_replay(config: &Config, id: &str, notify: &Notify) {
-    let archive = config.archive_dir.join(id);
+    let archive = config.archive_of(id);
     let live = config.live_dir.join(id);
     let mut files = config.renditions.first().map(|r| segment_files(&live.join(&r.name))).unwrap_or_default();
     let source = segment_files(&archive.join("source"));
@@ -498,8 +516,11 @@ async fn finish(config: Arc<Config>, session: Session, notify: Notify) {
 
 /// Après une coupure de courant : termine les directs restés « en cours ».
 async fn recover(config: Arc<Config>, notify: Notify) {
-    let Ok(entries) = std::fs::read_dir(&config.archive_dir) else { return };
-    let unfinished: Vec<String> = entries
+    let unfinished: Vec<String> = config
+        .archive_dirs()
+        .into_iter()
+        .filter_map(|d| std::fs::read_dir(d).ok())
+        .flatten()
         .filter_map(|e| e.ok())
         .filter(|e| {
             let status = read_json(&e.path().join("session.json"))["status"].clone();
@@ -511,10 +532,14 @@ async fn recover(config: Arc<Config>, notify: Notify) {
         crate::log!("direct {id} interrompu : reprise de l'archivage");
         build_replay(&config, &id, &notify).await;
     }
-    // Les morceaux temporaires d'un direct archivé (ou supprimé) ne servent plus.
+    // Les morceaux temporaires d'un direct archivé (ou supprimé) ne servent plus. Disque
+    // absent : on ne sait pas ce qu'il contient, on ne touche à rien.
+    if config.archive_dirs().iter().any(|d| !d.is_dir()) {
+        return;
+    }
     let Ok(folders) = std::fs::read_dir(&config.live_dir) else { return };
     for folder in folders.filter_map(|e| e.ok()) {
-        let archive = config.archive_dir.join(folder.file_name());
+        let archive = config.archive_of(&folder.file_name().to_string_lossy());
         if !archive.exists() || read_json(&archive.join("session.json"))["status"] == "ready" {
             let _ = std::fs::remove_dir_all(folder.path());
         }

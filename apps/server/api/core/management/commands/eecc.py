@@ -17,6 +17,7 @@ ACTIONS = ("setup", "configure", "admin", "studio-secret", "key", "url", "backup
 # Ce que « configure » a le droit de changer : jamais les clés.
 SETTABLE = {"bind": str, "http_port": int, "https_port": int, "tls_cert": str, "tls_key": str, "ffmpeg": str,
             "public_url": str, "files_dir": str, "archive_dir": str, "live_dir": str, "console_dir": str,
+            "backup_dir": str,
             "live_idle_seconds": int, "segment_seconds": int}
 
 
@@ -58,7 +59,7 @@ class Command(BaseCommand):
         m.StudioLive.objects.get_or_create(pk=1)
         m.TreasurySettings.objects.get_or_create(pk=1)
         m.AppEcosystemConfig.objects.get_or_create(pk=1)
-        for name in ("files_dir", "live_dir", "archive_dir"):
+        for name in ("files_dir", "live_dir", "archive_dir", "backup_dir"):
             Path(settings.CONF[name]).mkdir(parents=True, exist_ok=True)
         self.stdout.write("Base prête.")
         self.do_info(value, options)

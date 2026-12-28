@@ -3,9 +3,12 @@
 Sous-ensemble de PostgREST. Rien de ce texte n'arrive tel quel dans une requête : les noms
 sont comparés à ceux des modèles, les valeurs partent à part (ORM de Django).
 """
+import ipaddress
 import re
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import models
 from django.db.models import F, Q
@@ -13,6 +16,31 @@ from django.db.models import F, Q
 from core.web import rest_error
 
 NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]*$")
+OWN_FILES = "/storage/v1/object/public/"
+
+
+def is_local_host(host: str) -> bool:
+    """Une adresse qui ne désigne quelque chose que sur ce PC ou ce réseau."""
+    try:
+        found = ipaddress.ip_address(host)
+    except ValueError:
+        return "." not in host or host.endswith((".local", ".lan"))
+    return found.is_private or found.is_loopback or found.is_link_local
+
+
+def rebase(url: str) -> str:
+    """Un lien vers nos fichiers écrit avec une adresse du réseau local (la régie) prend
+    l'adresse du serveur, la seule que tous les téléphones connaissent."""
+    if OWN_FILES not in url:
+        return url
+    try:
+        parts = urlsplit(url)
+    except ValueError:
+        return url
+    if parts.scheme not in ("http", "https") or not parts.path.startswith(OWN_FILES) \
+            or not is_local_host(parts.hostname or ""):
+        return url
+    return settings.CONF["public_url"].rstrip("/") + parts.path + (f"?{parts.query}" if parts.query else "")
 RESERVED = {"select", "order", "limit", "offset", "on_conflict", "columns", "apikey"}
 SIGNS = {"eq": "exact", "neq": "exact", "gt": "gt", "gte": "gte", "lt": "lt", "lte": "lte",
          "like": "regex", "ilike": "iregex", "in": "in", "is": "exact"}
@@ -71,8 +99,10 @@ def parse_select(text: str, depth: int = 0) -> list:
 
 
 def columns(model) -> dict:
-    """Nom de colonne → champ (« event_id » et non « event »)."""
-    return {f.attname: f for f in model._meta.concrete_fields}
+    """Nom de colonne → champ (« event_id » et non « event »), colonnes ajoutées comprises."""
+    found = {f.attname: f for f in model._meta.concrete_fields}
+    found.update(model.__dict__.get("_eecc_extra") or {})
+    return found
 
 
 def column(model, hidden: set, name: str):
@@ -108,6 +138,8 @@ def convert(found, value):
     if isinstance(target, models.DateTimeField) and result.tzinfo is None:
         from django.utils import timezone
         result = timezone.make_aware(result, timezone.get_current_timezone())
+    if isinstance(result, str):
+        result = rebase(result)
     return result
 
 

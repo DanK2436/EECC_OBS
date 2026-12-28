@@ -11,7 +11,7 @@ from decimal import Decimal
 from functools import cached_property
 
 from django.conf import settings
-from django.db import IntegrityError
+from django.db import DatabaseError, IntegrityError
 from django.http import HttpResponse
 
 from core import tokens
@@ -233,6 +233,10 @@ class ApiMiddleware:
             text = str(error)
             code = "23505" if "UNIQUE" in text else "23503" if "FOREIGN KEY" in text else "23502"
             return reply({"code": code, "message": "Constraint violation", "details": None, "hint": None}, 409)
+        if isinstance(error, DatabaseError) and str(error).startswith("no such "):
+            log.error("La base ne correspond plus à ce que le serveur attend : %s", error)
+            return reply({"code": "PGRST205", "message": "A table or column the server needs is missing",
+                          "details": None, "hint": "Restaurez une copie de la base."}, 500)
         # Une panne ne raconte pas la base à celui qui l'a provoquée.
         log.error("%s %s : %s", request.method, request.path, error, exc_info=error)
         return reply({"code": "unexpected_failure", "message": "Internal error"}, 500)

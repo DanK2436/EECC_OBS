@@ -54,6 +54,12 @@ jobs:
           name: studio_test_log
           path: apps/studio_native/test_studio.txt
 
+      # Bus audio master : volume, balance, écoute seule (les autres essais de ce projet demandent ffmpeg).
+      - name: Test the master audio bus
+        working-directory: apps/studio_native
+        run: |
+          dotnet test tests/EeccStudio.Broadcast.Tests/EeccStudio.Broadcast.Tests.csproj -c Release --filter "FullyQualifiedName~AudioMixTests" --logger "console;verbosity=normal"
+
       - name: Publish EECC Studio Native (.NET 8 Win-x64 Self-Contained)
         working-directory: apps/studio_native
         run: |
@@ -71,6 +77,23 @@ jobs:
       - name: Fetch ffmpeg for the installer
         working-directory: apps/studio_native
         run: powershell -NoProfile -ExecutionPolicy Bypass -File installer/fetch-ffmpeg.ps1
+
+      # Les autres tests tournent sans ffmpeg (certains en dépendent) ; celui-ci exige le ffmpeg livré
+      # et vérifie le décodage réel du flux H.264 des téléphones en images JPEG.
+      - name: Test phone H.264 decoding with the bundled ffmpeg
+        working-directory: apps/studio_native
+        env:
+          EECC_REQUIRE_FFMPEG: "1"
+        run: |
+          dotnet test tests/EeccStudio.Core.Tests/EeccStudio.Core.Tests.csproj -c Release --filter "FullyQualifiedName~FfmpegH264DecoderTests" --logger "console;verbosity=detailed" | Tee-Object -FilePath test_h264.txt
+
+      - name: Upload H.264 Test Log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: studio_h264_test_log
+          path: apps/studio_native/test_h264.txt
+          if-no-files-found: ignore
 
       - name: Bundle dependencies into the setup payload
         working-directory: apps/studio_native

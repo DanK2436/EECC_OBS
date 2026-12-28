@@ -61,21 +61,34 @@ namespace EeccStudio.Core.Audio
             AddChannel("media_playback", "Vidéos & Diaporamas");
         }
 
+        /// <summary>Une piste a été ajoutée (par exemple le son d'un téléphone qui vient de se relier).</summary>
+        public event Action<AudioChannel>? ChannelAdded;
+
         public void AddChannel(string id, string name)
         {
+            AudioChannel channel;
             lock (_lock)
             {
                 if (_channels.Any(c => c.Id == id)) return;
-                _channels.Add(new AudioChannel
+                channel = new AudioChannel
                 {
                     Id = id,
                     Name = name,
                     VolumeLinear = id == "master" ? 0.65f : 0.85f,
                     CurrentLevelDb = -60.0f,
                     PeakLevelDb = -60.0f
-                });
+                };
+                _channels.Add(channel);
                 _mix.SetGain(id, id == "master" ? 0.65f : 0.85f);
             }
+
+            ChannelAdded?.Invoke(channel);
+        }
+
+        /// <summary>Retard maximal d'une piste en direct (au-delà, le son le plus ancien est jeté).</summary>
+        public void SetMaxLatency(string channelId, int milliseconds)
+        {
+            _mix.SetMaxPending(channelId, (int)((long)Math.Clamp(milliseconds, 10, 2000) * ProgramAudioMix.SampleRate / 1000));
         }
 
         public DspChain GetOrCreateDsp(string channelId)
@@ -185,7 +198,11 @@ namespace EeccStudio.Core.Audio
             _mix.Submit(channelId, processed);
         }
 
-        /// <summary>Lit le bus master pour une destination. Le résultat suit les échantillons réellement soumis.</summary>
+        /// <summary>
+        /// Lit le bus master pour une destination (une sortie = un fil). Le mélange avance au rythme réel,
+        /// une seule fois pour toutes les sorties : chacune reçoit tout le son. Une sortie en avance sur
+        /// l'horloge attend le son qui lui manque (au plus sa durée) tant qu'une piste reçoit du son.
+        /// </summary>
         public byte[] RenderMaster(int frames)
         {
             var bytes = _mix.Render(frames);

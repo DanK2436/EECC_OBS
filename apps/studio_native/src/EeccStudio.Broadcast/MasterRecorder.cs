@@ -158,7 +158,7 @@ namespace EeccStudio.Broadcast
             else if (encoderCaps.PreferredEncoder == GpuEncoderType.IntelQuickSync)
             {
                 psi.ArgumentList.Add("-preset");
-                psi.ArgumentList.Add("quality");
+                psi.ArgumentList.Add("medium"); // « quality » n'existe pas pour QuickSync
                 psi.ArgumentList.Add("-b:v");
                 psi.ArgumentList.Add($"{config.VideoBitrateKbps}k");
             }
@@ -184,7 +184,7 @@ namespace EeccStudio.Broadcast
             psi.ArgumentList.Add("-af");
             psi.ArgumentList.Add("aresample=async=1000");
             psi.ArgumentList.Add("-pix_fmt");
-            psi.ArgumentList.Add("yuv420p");
+            psi.ArgumentList.Add(HardwareEncoderDetector.PixelFormat(encoderCaps.H264EncoderName));
 
             // Encodage audio Master PCM non compressé ou AAC 320k haute fidélité
             if (config.ContainerFormat.Equals("mkv", StringComparison.OrdinalIgnoreCase))

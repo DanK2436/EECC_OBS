@@ -89,6 +89,9 @@ namespace EeccStudio
             _replayBuffer = new ReplayBuffer(capacitySeconds: 30, expectedFps: 30);
             _replayBuffer.Start();
             _abrController = new AdaptiveBitrateController();
+            // Essai des encodeurs vidéo en arrière-plan : le premier enregistrement ou direct
+            // démarre ensuite sans attendre.
+            _ = Task.Run(() => HardwareEncoderDetector.Detect());
 
             _obsWebSocketServer = new ObsWebSocketServer(port: 4455);
             _obsWebSocketServer.OnGetCurrentProgramScene = () => _programScene?.Name ?? "Culte";

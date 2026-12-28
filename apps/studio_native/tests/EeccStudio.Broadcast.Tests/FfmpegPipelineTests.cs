@@ -14,7 +14,7 @@ public class FfmpegPipelineTests
     [SkippableFact]
     public async Task RelayArguments_AreAcceptedByFfmpeg()
     {
-        var ffmpeg = FfmpegLocator.Find();
+        var ffmpeg = Ffmpeg();
         Skip.If(ffmpeg == null, "ffmpeg absent.");
 
         var directory = Path.Combine(Path.GetTempPath(), "eecc-relay-args-" + Guid.NewGuid().ToString("N"));
@@ -48,10 +48,12 @@ public class FfmpegPipelineTests
     }
 
     /// <summary>L'image devient bleue et le son démarre au même instant : ils doivent le rester dans le fichier.</summary>
-    [SkippableFact]
-    public async Task Recording_KeepsPictureAndSoundTogether()
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]   // encodeur matériel du PC (NVIDIA, Intel, AMD), sinon le processeur
+    public async Task Recording_KeepsPictureAndSoundTogether(bool hardware)
     {
-        var ffmpeg = FfmpegLocator.Find();
+        var ffmpeg = Ffmpeg();
         Skip.If(ffmpeg == null, "ffmpeg absent.");
 
         var directory = Path.Combine(Path.GetTempPath(), "eecc-sync-" + Guid.NewGuid().ToString("N"));
@@ -71,7 +73,7 @@ public class FfmpegPipelineTests
                 ContainerFormat = "mkv",
                 TargetFps = 30,
                 VideoBitrateKbps = 2000,
-                UseHardwareEncoder = false,
+                UseHardwareEncoder = hardware,
             };
             Assert.True(recorder.Start(
                 config,
@@ -116,6 +118,15 @@ public class FfmpegPipelineTests
         }
     }
 
+    /// <summary>Avec EECC_REQUIRE_FFMPEG=1 (fabrication de l'installateur), l'absence de ffmpeg est un échec.</summary>
+    private static string? Ffmpeg()
+    {
+        var ffmpeg = FfmpegLocator.Find();
+        if (ffmpeg == null && Environment.GetEnvironmentVariable("EECC_REQUIRE_FFMPEG") == "1")
+            Assert.Fail("ffmpeg est exigé mais introuvable.");
+        return ffmpeg;
+    }
+
     private static byte[] Run(string ffmpeg, string arguments)
     {
         using var process = Process.Start(new ProcessStartInfo(ffmpeg, arguments)
@@ -130,10 +141,12 @@ public class FfmpegPipelineTests
         return output.ToArray();
     }
 
-    [SkippableFact]
-    public async Task Recording_LastsAsLongAsReality_EvenWithSlowFrames()
+    [SkippableTheory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Recording_LastsAsLongAsReality_EvenWithSlowFrames(bool hardware)
     {
-        var ffmpeg = FfmpegLocator.Find();
+        var ffmpeg = Ffmpeg();
         Skip.If(ffmpeg == null, "ffmpeg absent.");
         var ffprobe = Path.Combine(Path.GetDirectoryName(ffmpeg)!,
             OperatingSystem.IsWindows() ? "ffprobe.exe" : "ffprobe");
@@ -150,7 +163,7 @@ public class FfmpegPipelineTests
                 ContainerFormat = "mkv",
                 TargetFps = 30,
                 VideoBitrateKbps = 4000,
-                UseHardwareEncoder = false,
+                UseHardwareEncoder = hardware,
             };
             // Une régie lente : la même petite image, et le son au rythme réel.
             var started = recorder.Start(config, () => EeccTvFrames.Slate, frames => new byte[frames * 4]);

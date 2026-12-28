@@ -1,4 +1,4 @@
-﻿# Télécharge ffmpeg (build essentials Windows x64) pour l'installateur EECC Studio.
+﻿# Télécharge ffmpeg (version figée, Windows x64) pour l'installateur EECC Studio.
 # Les binaires ne sont pas versionnés : ce script les dépose dans third_party/ffmpeg.
 
 $ErrorActionPreference = "Stop"
@@ -12,23 +12,32 @@ if ((Test-Path $ffmpeg) -and (Test-Path $ffprobe)) {
     exit 0
 }
 
-$urls = @(
-    "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest/ffmpeg-master-latest-win64-gpl.zip",
-    "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip"
+# Versions FIGÉES, avec leur empreinte : une nouvelle version de ffmpeg a déjà empêché le
+# direct de démarrer. Pour changer de version, mettre à jour l'adresse ET l'empreinte, puis
+# vérifier avec les tests « FfmpegPipelineTests ».
+$sources = @(
+    @{ Url = "https://github.com/GyanD/codexffmpeg/releases/download/9.1/ffmpeg-9.1-essentials_build.zip"
+       Sha256 = "b9bbbb3acece000cbeec994f856649354e52c773807841e78908374b24d658fd" },
+    @{ Url = "https://github.com/FFmpeg-Builds/FFmpeg-Builds/releases/download/autobuild-2026-11-30-12-45/ffmpeg-n8.1.3-1018-g945159fc5b-win64-gpl-8.1.zip"
+       Sha256 = "69f58130894c67902d03a475cc3faec8ed621118f803b32a954d430035762264" }
 )
 $zip = Join-Path $env:TEMP "eecc-ffmpeg-essentials.zip"
 $extract = Join-Path $env:TEMP "eecc-ffmpeg-extract"
 $downloaded = $false
-foreach ($url in $urls) {
-    Write-Host "Téléchargement de ffmpeg depuis $url"
+foreach ($source in $sources) {
+    Write-Host "Téléchargement de ffmpeg depuis $($source.Url)"
     if (Test-Path $zip) { Remove-Item $zip -Force }
-    & curl.exe -L --fail --retry 3 --retry-all-errors --connect-timeout 30 --max-time 600 -o $zip $url
-    if ($LASTEXITCODE -eq 0 -and (Test-Path $zip) -and (Get-Item $zip).Length -gt 1MB) {
-        $downloaded = $true
-        break
+    & curl.exe -L --fail --retry 3 --retry-all-errors --connect-timeout 30 --max-time 900 -o $zip $source.Url
+    if ($LASTEXITCODE -ne 0 -or -not (Test-Path $zip)) { continue }
+    $hash = (Get-FileHash -Path $zip -Algorithm SHA256).Hash.ToLowerInvariant()
+    if ($hash -ne $source.Sha256) {
+        Write-Warning "Empreinte inattendue ($hash) : fichier ignoré."
+        continue
     }
+    $downloaded = $true
+    break
 }
-if (-not $downloaded) { throw "Le téléchargement de ffmpeg a échoué." }
+if (-not $downloaded) { throw "Le téléchargement de ffmpeg a échoué (ou l'empreinte ne correspond pas)." }
 if (Test-Path $extract) { Remove-Item $extract -Recurse -Force }
 Expand-Archive -Path $zip -DestinationPath $extract -Force
 

@@ -87,6 +87,17 @@ jobs:
         run: |
           dotnet test tests/EeccStudio.Core.Tests/EeccStudio.Core.Tests.csproj -c Release --filter "FullyQualifiedName~FfmpegH264DecoderTests" --logger "console;verbosity=detailed" | Tee-Object -FilePath test_h264.txt
 
+      # Lance les vraies lignes de commande (direct, enregistrement, sortie externe) avec le
+      # ffmpeg livré : une version qui refuse une option ou n'encode rien bloque l'installateur.
+      - name: Check live, recording and external output with the bundled ffmpeg
+        working-directory: apps/studio_native
+        env:
+          EECC_REQUIRE_FFMPEG: "1"
+        run: |
+          $env:PATH = "$(Get-Location)\third_party\ffmpeg;$env:PATH"
+          dotnet test tests/EeccStudio.Broadcast.Tests/EeccStudio.Broadcast.Tests.csproj -c Release --filter "FullyQualifiedName~FfmpegPipelineTests|FullyQualifiedName~Mode2_TvAndOneLocalRtmpSink" --logger "console;verbosity=normal"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Upload H.264 Test Log
         if: always()
         uses: actions/upload-artifact@v4

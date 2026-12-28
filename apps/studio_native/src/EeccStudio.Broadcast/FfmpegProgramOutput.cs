@@ -244,7 +244,7 @@ public sealed class FfmpegRtmpOutput : IExternalOutput
 
         args.AddRange(new[]
         {
-            "-pix_fmt", "yuv420p", "-g", "30"
+            "-pix_fmt", HardwareEncoderDetector.PixelFormat(videoCodec), "-g", "30"
         });
         if (vertical)
         {

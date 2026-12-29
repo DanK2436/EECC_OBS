@@ -2,7 +2,9 @@
 """
 Crée build/eecc_bible_bundle.zip : les seuls fichiers dont le notebook
 scripts/bible_voices_colab.ipynb a besoin (script, texte LSG, répartition des
-voix et les 4 échantillons vocaux en .wav), avec les mêmes chemins que dans le dépôt.
+voix et les 4 enregistrements d'origine en .ogg, 48 kHz), avec les mêmes chemins que
+dans le dépôt. Les .wav du dossier n'en sont que des copies réduites à 22 kHz, dix fois
+plus lourdes.
 
 Usage : py scripts/make_colab_bundle.py
 """
@@ -17,10 +19,10 @@ FILES = [
     ROOT / "scripts" / "clone_bible_voices.py",
     ROOT / "apps" / "tv_mobile" / "assets" / "bible" / "LSG.json",
     ROOT / "apps" / "tv_mobile" / "assets" / "bible" / "bible_voice_map.json",
-    VOICES / "Soeur Flora.wav",
-    VOICES / "Soeur Ketsia.wav",
-    VOICES / "Soeur Ruth.wav",
-    VOICES / "Frère Kanne.wav",
+    VOICES / "Soeur Flora.ogg",
+    VOICES / "Soeur Ketsia.ogg",
+    VOICES / "Soeur Ruth.ogg",
+    VOICES / "Frère Kanne.ogg",
 ]
 
 

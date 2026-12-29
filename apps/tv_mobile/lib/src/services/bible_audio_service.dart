@@ -240,12 +240,20 @@ class BibleAudioService extends ChangeNotifier {
     return _bookDownloadDone;
   }
 
+  /// Texte d'un verset tel qu'il est lu : sans la référence hébraïque, ex. « (7:26) ».
+  @visibleForTesting
+  static String spokenText(String verse) => verse
+      .replaceAll(RegExp(r'\(?\b\d+\s*:\s*\d+[a-z]?\b\)?'), ' ')
+      .replaceAll(RegExp(r'[\[\]]'), '')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+
   Future<void> _speakCurrentVerse() async {
     if (!_isPlaying || _activeVerseIndex >= _currentVerses.length) return;
     _ttsBusy = true;
     final verse = _currentVerses[_activeVerseIndex];
     // Seul le texte est lu : le numéro du verset n'est pas prononcé.
-    await _tts.speak(verse.text);
+    await _tts.speak(spokenText(verse.text));
   }
 
   Future<void> togglePauseResume() async {

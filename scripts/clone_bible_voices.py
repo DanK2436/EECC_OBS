@@ -12,18 +12,20 @@ selon apps/tv_mobile/assets/bible/bible_voice_map.json.
 Chaque chapitre est lu avec la voix clonée (Coqui XTTS-v2) et enregistré en WAV
 (PCM 16 bits, mono, 24 kHz) :
     <sortie>/<voice_id>/<book_key>/<chapitre>.wav
-Seul le texte des versets est lu, précédé de « <livre>, chapitre <n>. » :
-les numéros de versets ne sont jamais prononcés.
+Seul le texte des versets est lu, précédé de « <livre>, chapitre <n>. »
+(« Premier livre de Samuel », « Psaume 23 »…) : ni les numéros de versets ni les
+références entre parenthèses ne sont prononcés.
 Taille : environ 48 Ko par seconde, soit 12 à 13 Go pour la Bible entière
 (le plus long chapitre, Psaume 119, fait environ 45 Mo).
 Avec --upload, chaque chapitre est envoyé dans le bucket Supabase « bible-audio »,
 où EECC TV le télécharge puis le garde sur le téléphone pour l'écoute hors-ligne.
 
 Prérequis (sur le PC qui génère, ou dans scripts/bible_voices_colab.ipynb) :
-  - Python 3.10 à 3.13 avec coqui-tts (suite maintenue de Coqui TTS) :
+  - Python 3.11 ou plus récent avec coqui-tts (suite maintenue de Coqui TTS) :
       py -3.11 -m venv .venv-tts
       .venv-tts\\Scripts\\activate
-      pip install coqui-tts torch torchaudio
+      pip install torch torchaudio torchcodec      (torchcodec : dès PyTorch 2.9)
+      pip install coqui-tts
   - Variable COQUI_TOS_AGREED=1 (acceptation de la licence du modèle XTTS-v2)
   - ffmpeg (apps/studio_native/third_party/ffmpeg/ffmpeg.exe ou dans le PATH)
   - Une carte graphique NVIDIA est fortement conseillée : la Bible entière fait
@@ -42,6 +44,7 @@ L'envoi lit SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans l'environnement ou le
 import argparse
 import json
 import os
+import re
 import subprocess
 import sys
 import urllib.error
@@ -73,12 +76,47 @@ def voice_sample(voice_id: str) -> Path:
 VOICE_FILES = {vid: voice_sample(vid) for vid in VOICE_NAMES}
 
 
+# Les livres numérotés se disent « Premier livre de Samuel », pas « un Samuel ».
+NUMBERED_BOOKS = {  # nom : (suite du titre, mot féminin)
+    "Samuel": ("livre de Samuel", False),
+    "Rois": ("livre des Rois", False),
+    "Chroniques": ("livre des Chroniques", False),
+    "Corinthiens": ("épître aux Corinthiens", True),
+    "Thessaloniciens": ("épître aux Thessaloniciens", True),
+    "Timothée": ("épître à Timothée", True),
+    "Pierre": ("épître de Pierre", True),
+    "Jean": ("épître de Jean", True),
+}
+
+# Le texte LSG garde la numérotation hébraïque : « (7:26) », « (63:19b) » ou « (5:21 … ».
+VERSE_REFERENCE = re.compile(r"\(?\b\d+\s*:\s*\d+[a-z]?\b\)?")
+
+
+def spoken_title(book_fr: str, chapter_num: str) -> str:
+    """Annonce du chapitre, telle qu'un lecteur la dirait."""
+    number, _, name = book_fr.partition(" ")
+    if number in ("1", "2", "3") and name in NUMBERED_BOOKS:
+        rest, feminine = NUMBERED_BOOKS[name]
+        first = "Première" if feminine else "Premier"
+        rank = {"1": first, "2": "Deuxième", "3": "Troisième"}[number]
+        return f"{rank} {rest}, chapitre {chapter_num}."
+    if book_fr == "Psaumes":
+        return f"Psaume {chapter_num}."
+    return f"{book_fr}, chapitre {chapter_num}."
+
+
+def spoken_verse(text: str) -> str:
+    """Texte d'un verset sans les références ni les crochets."""
+    text = VERSE_REFERENCE.sub(" ", text).replace("[", "").replace("]", "")
+    return " ".join(text.split())
+
+
 def chapter_title_and_body(book_fr: str, chapter_num: str, verses_dict: dict):
     """(« Livre, chapitre N. », texte des versets) : l'annonce est lue à part."""
     sorted_nums = sorted(verses_dict.keys(), key=lambda x: int(x))
     # Texte seul : le numéro du verset (la clé) n'est jamais lu.
-    body = " ".join(verses_dict[num].strip() for num in sorted_nums)
-    return f"{book_fr}, chapitre {chapter_num}.", body
+    body = " ".join(spoken_verse(verses_dict[num]) for num in sorted_nums)
+    return spoken_title(book_fr, chapter_num), body
 
 
 def build_chapter_text(book_fr: str, chapter_num: str, verses_dict: dict) -> str:
@@ -123,7 +161,6 @@ def _split_long(text: str, limit: int) -> list:
 
 def split_for_xtts(text: str, limit: int = MAX_CHUNK_CHARS) -> list:
     """Morceaux de moins de `limit` caractères, coupés aux pauses naturelles."""
-    import re
     sentences = [s.strip() for s in re.split(r"(?<=[.!?…])\s+", text) if s.strip()]
     chunks, cur = [], ""
     for sentence in sentences:
@@ -203,6 +240,7 @@ class VoiceEngine:
         self.speed_file = out_root / "_voices" / "speeds_v2.json"
         self._latents = {}
         self._speeds = {}
+        self._unmeasured = set()
         if self.speed_file.exists():
             self._speeds = json.loads(self.speed_file.read_text(encoding="utf-8"))
 
@@ -240,7 +278,15 @@ class VoiceEngine:
         """(tempo ffmpeg, pause entre phrases) pour lire au rythme de l'échantillon."""
         if self.speed_arg != "auto":
             return min(1.2, max(self.MIN_TEMPO, float(self.speed_arg))), self.BASE_PAUSE
-        rates = self._speeds.get(voice_id) or self._measure(voice_id)
+        if voice_id not in self._speeds and voice_id not in self._unmeasured:
+            try:
+                self._measure(voice_id)
+            except Exception as error:  # mesure facultative : elle ne doit pas arrêter la génération
+                self._unmeasured.add(voice_id)
+                print(f"[rythme] mesure impossible pour {VOICE_NAMES[voice_id]} ({error}) : rythme par défaut")
+        rates = self._speeds.get(voice_id)
+        if rates is None:
+            return 0.92, self.BASE_PAUSE
         sample_rate, clone_rate = rates["sample_chars_per_s"], rates["clone_chars_per_s_at_1"]
         # Une lecture à voix haute tourne entre 4 et 25 caractères par seconde.
         if not (4 <= sample_rate <= 25 and 8 <= clone_rate <= 25):
@@ -263,9 +309,9 @@ class VoiceEngine:
         asr = pipeline("automatic-speech-recognition", model="openai/whisper-small",
                        device=0 if torch.cuda.is_available() else -1)
         ref = str(self.speakers[voice_id])
-        transcript = asr(ref, chunk_length_s=30,
-                         generate_kwargs={"language": "french", "task": "transcribe"})["text"].strip()
         ref_wav, ref_sr = librosa.load(ref, sr=16000)
+        transcript = asr({"raw": ref_wav, "sampling_rate": ref_sr}, chunk_length_s=30,
+                         generate_kwargs={"language": "french", "task": "transcribe"})["text"].strip()
         sample_rate = len(transcript) / max(speaking_span(ref_wav, ref_sr), 1.0)
 
         calib = self._say(voice_id, self.CALIBRATION, 1.0)
@@ -311,8 +357,12 @@ def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0
     if abs(tempo - 1.0) > 0.005:
         filters.append(f"atempo={tempo:.3f}")
     filters.append("alimiter=limit=0.95:level=disabled")
+    # Écrit à côté puis renommé : une coupure de Colab ne laisse jamais un chapitre
+    # tronqué, qui serait ensuite pris pour terminé.
+    partial = wav_out.with_name(f"{wav_out.stem}.part.wav")
     run_ffmpeg(ffmpeg_bin, ["-i", str(raw_wav), "-af", ",".join(filters), "-c:a", "pcm_s16le",
-                            "-ac", "1", "-ar", "24000", str(wav_out)])
+                            "-ac", "1", "-ar", "24000", str(partial)])
+    os.replace(partial, wav_out)
 
 
 # Nettoyage des échantillons avant le clonage : XTTS reproduit le souffle, les
@@ -436,8 +486,8 @@ def main() -> int:
             from TTS.api import TTS
             import torch
         except ImportError:
-            print("[INFO] Installez Coqui XTTS-v2 : pip install coqui-tts torch torchaudio "
-                  "(Python 3.10 à 3.13)", file=sys.stderr)
+            print("[INFO] Installez Coqui XTTS-v2 : pip install torch torchaudio torchcodec coqui-tts "
+                  "(Python 3.11 ou plus récent)", file=sys.stderr)
             return 2
         device = "cuda" if torch.cuda.is_available() else "cpu"
         if device == "cpu":

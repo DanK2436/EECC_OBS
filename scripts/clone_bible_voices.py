@@ -35,6 +35,7 @@ Prérequis (sur le PC qui génère, ou dans scripts/bible_voices_colab.ipynb) :
 
 Exemples :
   python scripts/clone_bible_voices.py --dry-run
+  python scripts/clone_bible_voices.py --sample Psalms 121     # même chapitre par les 4 voix
   python scripts/clone_bible_voices.py --books Genesis John --upload
   python scripts/clone_bible_voices.py --upload            # Bible entière, reprend où il s'est arrêté
   python scripts/clone_bible_voices.py --upload-only       # renvoie les .wav déjà générés
@@ -42,11 +43,13 @@ L'envoi lit SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans l'environnement ou le
 """
 
 import argparse
+import difflib
 import json
 import os
 import re
 import subprocess
 import sys
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -127,7 +130,7 @@ def build_chapter_text(book_fr: str, chapter_num: str, verses_dict: dict) -> str
 # XTTS-v2 tronque l'audio d'un morceau de plus de 273 caractères en français.
 # On découpe donc nous-mêmes : d'abord par phrase, puis aux « ; », « : » et
 # « , », et en dernier recours entre deux mots.
-MAX_CHUNK_CHARS = 200
+MAX_CHUNK_CHARS = 220
 
 
 def _split_long(text: str, limit: int) -> list:
@@ -173,6 +176,132 @@ def split_for_xtts(text: str, limit: int = MAX_CHUNK_CHARS) -> list:
     return chunks + ([cur] if cur else [])
 
 
+def split_sentences(text: str, limit: int = MAX_CHUNK_CHARS, shortest: int = 18) -> list:
+    """Une phrase par morceau ; les très courtes (« Amen. ») restent avec leur voisine."""
+    out = []
+    for sentence in (s.strip() for s in re.split(r"(?<=[.!?…])\s+", text)):
+        for piece in (_split_long(sentence, limit) if sentence else []):
+            short = out and (len(out[-1]) < shortest or len(piece) < shortest)
+            if short and len(out[-1]) + 1 + len(piece) <= limit:
+                out[-1] = f"{out[-1]} {piece}"
+            else:
+                out.append(piece)
+    return out
+
+
+def stretch(wav, sr: int, tempo: float, ffmpeg_bin: str):
+    """Ralentit un morceau sans changer la hauteur (ffmpeg atempo, sans fichier temporaire)."""
+    import numpy as np
+    result = subprocess.run(
+        [ffmpeg_bin, "-v", "error", "-f", "f32le", "-ar", str(sr), "-ac", "1", "-i", "pipe:0",
+         "-af", f"atempo={tempo:.3f}", "-f", "f32le", "pipe:1"],
+        input=np.asarray(wav, dtype=np.float32).tobytes(), capture_output=True, check=True)
+    return np.frombuffer(result.stdout, dtype=np.float32).copy()
+
+
+def xtts_text(chunk: str) -> str:
+    """Texte tel qu'XTTS le lit bien.
+
+    En français, le modèle prononce parfois « point » : les points sont remplacés
+    par des « ; » à l'intérieur et retirés à la fin. Guillemets et tirets retirés.
+    """
+    text = re.sub(r'[«»“”"]', " ", chunk)
+    text = re.sub(r"\.{2,}|…", ",", text)
+    text = re.sub(r"\s*[—–]\s*", ", ", text)
+    text = re.sub(r"\.\s+", "; ", text)
+    return " ".join(text.split()).rstrip(" .,;:")
+
+
+# Mots qu'XTTS écorche parfois (« Psaume » entendu « psalm » ou « somme ») :
+# orthographe de secours, envoyée à la voix seulement, un essai sur deux.
+RESPELLINGS = {"Psaume": "Psôme"}
+
+
+def respelled(text: str) -> str:
+    for word, sound in RESPELLINGS.items():
+        text = text.replace(word, sound)
+    return text
+
+
+def pause_after(chunk: str, sentence_pause: float) -> float:
+    """Pause selon la ponctuation : une phrase découpée en son milieu ne doit pas s'arrêter."""
+    end = chunk.rstrip(' »"”')[-1:]
+    if end and end in ".!?…":
+        return sentence_pause
+    if end and end in ";:":
+        return round(sentence_pause * 0.6, 3)
+    if end == ",":
+        return round(sentence_pause * 0.35, 3)
+    return 0.06
+
+
+UNITS = ("zero un deux trois quatre cinq six sept huit neuf dix onze douze treize "
+         "quatorze quinze seize dix-sept dix-huit dix-neuf").split()
+TENS = {2: "vingt", 3: "trente", 4: "quarante", 5: "cinquante", 6: "soixante"}
+
+
+def french_number(n: int) -> str:
+    """0 à 999 en toutes lettres : l'écoute écrit « 121 » ou « cent vingt et un »."""
+    if n < 20:
+        return UNITS[n]
+    if n < 70:
+        ten, unit = divmod(n, 10)
+        if not unit:
+            return TENS[ten]
+        return f"{TENS[ten]} {'et un' if unit == 1 else UNITS[unit]}"
+    if n < 80:
+        return f"soixante {'et onze' if n == 71 else UNITS[n - 60]}"
+    if n < 100:
+        return "quatre vingt " + UNITS[n - 80] if n > 80 else "quatre vingts"
+    hundreds, rest = divmod(n, 100)
+    head = "cent" if hundreds == 1 else f"{UNITS[hundreds]} cent"
+    return f"{head} {french_number(rest)}" if rest else head
+
+
+def comparable(text: str) -> str:
+    """Minuscules, sans accents ni ponctuation : pour comparer ce qui est écrit et entendu."""
+    text = re.sub(r"\d+", lambda m: f" {french_number(int(m[0]))} " if len(m[0]) < 4 else m[0], text)
+    text = unicodedata.normalize("NFD", text.lower().replace("œ", "oe"))
+    text = "".join(c for c in text if not unicodedata.combining(c))
+    return " ".join(re.sub(r"[^a-z0-9]+", " ", text).split())
+
+
+def reading_score(expected: str, heard: str) -> float:
+    """1 = entendu exactement comme écrit ; baisse si un mot manque ou si du son s'ajoute."""
+    a, b = comparable(expected).replace(" ", ""), comparable(heard).replace(" ", "")
+    return difflib.SequenceMatcher(None, a, b, autojunk=False).ratio()
+
+
+def word_gaps(expected: str, heard: str) -> int:
+    """Nombre de mots oubliés ou ajoutés (un mot mal orthographié ne compte pas)."""
+    a, b = comparable(expected).split(), comparable(heard).split()
+    opcodes = difflib.SequenceMatcher(None, a, b, autojunk=False).get_opcodes()
+    return sum((i2 - i1) + (j2 - j1) for tag, i1, i2, j1, j2 in opcodes if tag in ("delete", "insert"))
+
+
+def sound_bounds(duration: float, words: list, expected: str) -> tuple:
+    """(début, fin) utiles : écarte le bruit qu'XTTS ajoute parfois autour du texte.
+
+    `words` : (mot entendu, début, fin) donnés par Whisper.
+    """
+    timed = [w for w in words if w[1] is not None and w[2] is not None]
+    if not timed:
+        return 0.0, duration
+    start = timed[0][1] - 0.25 if timed[0][1] > 0.6 else 0.0
+    end = duration
+    last = comparable(expected).split()[-1:]
+    # Des « mots » entendus après le dernier mot du texte : du son en trop.
+    for index in range(len(timed) - 1, max(-1, len(timed) - 5), -1):
+        if comparable(timed[index][0]).split()[-1:] == last:
+            if index < len(timed) - 1:
+                end = min(end, timed[index][2] + 0.25)
+            break
+    heard_end = min(end, timed[-1][2])
+    if end - heard_end > 0.6:
+        end = heard_end + 0.35
+    return max(0.0, start), min(duration, end)
+
+
 def speaking_span(wav, sr: int) -> float:
     """Durée entre le premier et le dernier mot (silences du début et de la fin retirés).
 
@@ -194,8 +323,8 @@ def speaking_span(wav, sr: int) -> float:
     return float((active[-1] - active[0] + 1) * frame / sr)
 
 
-def trim_silence(wav, sr: int, keep: float = 0.05):
-    """Retire le silence au début et à la fin d'un morceau (en gardant 50 ms)."""
+def trim_silence(wav, sr: int, keep: float = 0.12):
+    """Retire le silence au début et à la fin, sans manger les fins de mots."""
     import numpy as np
     wav = np.asarray(wav, dtype=np.float32).squeeze()
     frame = max(1, int(0.02 * sr))
@@ -203,44 +332,63 @@ def trim_silence(wav, sr: int, keep: float = 0.05):
     if n == 0:
         return wav
     rms = np.sqrt((wav[: n * frame].reshape(n, frame) ** 2).mean(axis=1) + 1e-12)
-    active = np.nonzero(rms > np.percentile(rms, 95) * 10 ** (-40 / 20))[0]
+    active = np.nonzero(rms > np.percentile(rms, 95) * 10 ** (-45 / 20))[0]
     if len(active) == 0:
         return wav
     pad = int(keep * sr)
     start = max(0, active[0] * frame - pad)
     end = min(len(wav), (active[-1] + 1) * frame + pad)
-    return wav[start:end]
+    out = wav[start:end].copy()
+    ramp = min(len(out) // 2, int(0.01 * sr))
+    if ramp:
+        out[:ramp] *= np.linspace(0, 1, ramp, dtype=np.float32)
+        out[-ramp:] *= np.linspace(1, 0, ramp, dtype=np.float32)
+    return out
 
 
 class VoiceEngine:
     """Voix clonées XTTS-v2, au plus près des échantillons.
 
-    - Référence : l'échantillon entier, nettoyé (bruit, saturation, volume),
-      calculée une seule fois par voix.
+    - Référence : l'échantillon entier, presque intact (les débruiter les
+      étouffait), longs silences raccourcis ; calculée une fois par voix.
+    - Contrôle : chaque phrase produite est réécoutée par Whisper ; s'il manque
+      un mot ou s'il y a du son en trop, elle est refaite (et le son ajouté coupé).
     - XTTS lit toujours à sa vitesse naturelle (1,0) : son réglage de vitesse
       étire le son et crée des grésillements, et il aplatit l'intonation.
     - Rythme posé : Whisper mesure le débit réel de la personne sur son
       échantillon ; on ralentit ensuite le chapitre entier avec ffmpeg (atempo,
-      sans changer la hauteur de la voix, 15 % au plus) et on allonge les pauses
+      6 % au plus : au-delà le son se déforme) et on allonge les pauses
       entre les phrases pour le reste. Mesures gardées dans
-      <sortie>/_voices/speeds_v2.json.
+      <sortie>/_voices/speeds_v3.json.
+    - Voix qui s'emballent (VOICE_MAX_RATE) : lues phrase par phrase, une prise
+      trop rapide est refaite et chaque phrase est ralentie selon son débit.
     """
 
     CALIBRATION = ("L'Éternel est mon berger: je ne manquerai de rien. Il me fait reposer dans "
                    "de verts pâturages, il me dirige près des eaux paisibles. Il restaure mon âme, "
                    "il me conduit dans les sentiers de la justice, à cause de son nom.")
 
-    def __init__(self, tts, speakers: dict, out_root: Path, speed: str, temperature: float):
+    ASR_MODEL = "openai/whisper-large-v3-turbo"
+    ASR_MODEL_CPU = "openai/whisper-small"   # sans carte graphique, le grand modèle est trop lent
+    ATTEMPTS = 4
+    GOOD_SCORE = 0.93
+
+    def __init__(self, tts, speakers: dict, out_root: Path, speed: str, temperature: float,
+                 ffmpeg_bin: str = "ffmpeg"):
+        self.ffmpeg_bin = ffmpeg_bin
         self.model = tts.synthesizer.tts_model
         self.sr = tts.synthesizer.output_sample_rate
         self.speakers = speakers
         self.temperature = temperature
         self.speed_arg = speed
         # v2 : nouvelle méthode de mesure (l'ancien fichier speeds.json est ignoré).
-        self.speed_file = out_root / "_voices" / "speeds_v2.json"
+        self.speed_file = out_root / "_voices" / "speeds_v3.json"
         self._latents = {}
         self._speeds = {}
         self._unmeasured = set()
+        self._asr = None
+        self.doubtful = []   # (voix, phrase, score) restées imparfaites après tous les essais
+        self.retries = 0
         if self.speed_file.exists():
             self._speeds = json.loads(self.speed_file.read_text(encoding="utf-8"))
 
@@ -269,10 +417,60 @@ class VoiceEngine:
             wav = wav.cpu().numpy()
         return np.asarray(wav, dtype=np.float32).squeeze()
 
-    MIN_TEMPO = 0.85      # ralentissement ffmpeg maximal (au-delà, la voix traîne)
-    BASE_PAUSE = 0.45     # secondes entre deux phrases, après ralentissement
-    MAX_PAUSE = 1.0
-    TITLE_PAUSE = 0.7     # après « Livre, chapitre N. »
+    def _listener(self):
+        if self._asr is None:
+            import torch
+            from transformers import pipeline
+            gpu = torch.cuda.is_available()
+            self._asr = pipeline("automatic-speech-recognition",
+                                 model=self.ASR_MODEL if gpu else self.ASR_MODEL_CPU,
+                                 device=0 if gpu else -1)
+        return self._asr
+
+    def _listen(self, wav):
+        """(texte entendu, [(mot, début, fin)])."""
+        import librosa
+        audio = {"raw": librosa.resample(wav, orig_sr=self.sr, target_sr=16000), "sampling_rate": 16000}
+        options = {"language": "french", "task": "transcribe"}
+        result = self._listener()(dict(audio), return_timestamps="word", generate_kwargs=options)
+        words = [(c["text"].strip(), *c["timestamp"]) for c in result.get("chunks", [])]
+        return result["text"].strip(), words
+
+    def _say_checked(self, voice_id: str, text: str):
+        """Lit le texte, réécoute, recommence si un mot manque ou si du son s'ajoute."""
+        import torch
+        best = None
+        max_rate = VOICE_MAX_RATE.get(voice_id)
+        spellings = (xtts_text(text), respelled(xtts_text(text)))
+        for attempt in range(self.ATTEMPTS):
+            torch.manual_seed(1000 + attempt)
+            wav = self._say(voice_id, spellings[attempt % 2])
+            heard, words = self._listen(wav)
+            start, end = sound_bounds(len(wav) / self.sr, words, text)
+            gaps = word_gaps(text, heard)
+            score = reading_score(text, heard) - 0.03 * gaps
+            clip = wav[int(start * self.sr):int(end * self.sr)]
+            # Prise emballée : même ralentie au maximum, elle dépasserait le débit voulu.
+            excess = 0.0
+            if max_rate and len(text) >= 25:
+                rate = len(text) / max(speaking_span(clip, self.sr), 0.5)
+                excess = max(0.0, rate * self.MIN_CHUNK_TEMPO / max_rate - 1.0)
+            rank = score - 0.2 * excess
+            if best is None or rank > best[0]:
+                best = (rank, score, clip)
+            if score >= self.GOOD_SCORE and not gaps and not excess:
+                break
+            self.retries += 1
+        _, score, wav = best
+        if score < self.GOOD_SCORE:
+            self.doubtful.append((voice_id, text, round(score, 2)))
+        return trim_silence(wav, self.sr)
+
+    MIN_TEMPO = 0.94      # ralentissement ffmpeg maximal (au-delà, le son se déforme)
+    MIN_CHUNK_TEMPO = 0.86  # pour une phrase emballée seulement (VOICE_MAX_RATE)
+    BASE_PAUSE = 0.55     # secondes entre deux phrases, après ralentissement
+    MAX_PAUSE = 0.9
+    TITLE_PAUSE = 0.9     # après « Livre, chapitre N. »
 
     def pace_for(self, voice_id: str):
         """(tempo ffmpeg, pause entre phrases) pour lire au rythme de l'échantillon."""
@@ -286,13 +484,13 @@ class VoiceEngine:
                 print(f"[rythme] mesure impossible pour {VOICE_NAMES[voice_id]} ({error}) : rythme par défaut")
         rates = self._speeds.get(voice_id)
         if rates is None:
-            return 0.92, self.BASE_PAUSE
+            return 0.97, self.BASE_PAUSE
         sample_rate, clone_rate = rates["sample_chars_per_s"], rates["clone_chars_per_s_at_1"]
         # Une lecture à voix haute tourne entre 4 et 25 caractères par seconde.
         if not (4 <= sample_rate <= 25 and 8 <= clone_rate <= 25):
             print(f"[rythme] mesure douteuse pour {VOICE_NAMES[voice_id]} "
                   f"({sample_rate:.1f} / {clone_rate:.1f} car/s) : rythme par défaut")
-            return 0.92, self.BASE_PAUSE
+            return 0.97, self.BASE_PAUSE
         ratio = sample_rate / clone_rate
         tempo = round(min(1.0, max(self.MIN_TEMPO, ratio)), 3)
         pause = self.BASE_PAUSE
@@ -304,13 +502,12 @@ class VoiceEngine:
 
     def _measure(self, voice_id: str) -> dict:
         import librosa
-        import torch
-        from transformers import pipeline
-        asr = pipeline("automatic-speech-recognition", model="openai/whisper-small",
-                       device=0 if torch.cuda.is_available() else -1)
+        asr = self._listener()
         ref = str(self.speakers[voice_id])
         ref_wav, ref_sr = librosa.load(ref, sr=16000)
-        transcript = asr({"raw": ref_wav, "sampling_rate": ref_sr}, chunk_length_s=30,
+        # Lecture suivie : le découpage par tranches de 30 s perdait des phrases,
+        # ce qui faisait croire la personne plus lente qu'elle ne l'est.
+        transcript = asr({"raw": ref_wav, "sampling_rate": ref_sr}, return_timestamps=True,
                          generate_kwargs={"language": "french", "task": "transcribe"})["text"].strip()
         sample_rate = len(transcript) / max(speaking_span(ref_wav, ref_sr), 1.0)
 
@@ -333,16 +530,27 @@ class VoiceEngine:
         """
         import numpy as np
         tempo, pause_s = self.pace_for(voice_id)
+        max_rate = VOICE_MAX_RATE.get(voice_id)
+        # Phrase par phrase : chacune est ralentie ici, plus rien à faire ensuite.
+        final_tempo = 1.0 if max_rate else tempo
 
         def silence(seconds: float):
-            return np.zeros(int(seconds * tempo * self.sr), dtype=np.float32)
+            return np.zeros(int(seconds * final_tempo * self.sr), dtype=np.float32)
 
-        parts = [trim_silence(self._say(voice_id, title), self.sr), silence(self.TITLE_PAUSE)]
-        for chunk in split_for_xtts(body):
-            parts += [trim_silence(self._say(voice_id, chunk), self.sr), silence(pause_s)]
+        def read(text: str):
+            wav = self._say_checked(voice_id, text)
+            if not max_rate:
+                return wav
+            rate = len(text) / max(speaking_span(wav, self.sr), 0.5)
+            factor = min(tempo, max_rate / rate) if len(text) >= 25 else tempo
+            return stretch(wav, self.sr, max(self.MIN_CHUNK_TEMPO, factor), self.ffmpeg_bin)
+
+        parts = [read(title), silence(self.TITLE_PAUSE)]
+        for chunk in (split_sentences if max_rate else split_for_xtts)(body):
+            parts += [read(chunk), silence(pause_after(chunk, pause_s))]
         import soundfile as sf
         sf.write(str(out_path), np.concatenate(parts), self.sr, subtype="PCM_16")
-        return tempo
+        return final_tempo
 
 
 def run_ffmpeg(ffmpeg_bin: str, args: list) -> None:
@@ -350,13 +558,44 @@ def run_ffmpeg(ffmpeg_bin: str, args: list) -> None:
                    stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0) -> None:
-    """WAV PCM 16 bits mono 24 kHz ; ralentit sans changer la hauteur (atempo)."""
+# Volume des applications de streaming sur téléphone (-16 LUFS), sans saturation.
+LOUDNESS = "I=-16:TP=-1.5:LRA=9"
+
+# Enregistrements étouffés : un peu d'aigus pour que les mots se détachent.
+VOICE_EQ = {"ketsia": "treble=g=5:f=3500"}
+
+# Voix qui s'emballent par moments : débit maximal d'une phrase, en caractères par
+# seconde. Sœur Flora disait le début d'un psaume d'une traite, à 23 car/s.
+VOICE_MAX_RATE = {"flora": 17.0}
+
+
+def loudness_filter(ffmpeg_bin: str, source: Path, before: list) -> str:
+    """Seconde passe de loudnorm, calée sur la mesure de la première."""
+    result = subprocess.run(
+        [ffmpeg_bin, "-hide_banner", "-i", str(source), "-af",
+         ",".join([*before, f"loudnorm={LOUDNESS}:print_format=json"]), "-f", "null", "-"],
+        check=True, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    report = result.stderr
+    measured = json.loads(report[report.rindex("{"):report.rindex("}") + 1])
+    if "inf" in measured["input_i"]:
+        return "anull"
+    return (f"loudnorm={LOUDNESS}:linear=true:measured_I={measured['input_i']}"
+            f":measured_TP={measured['input_tp']}:measured_LRA={measured['input_lra']}"
+            f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}")
+
+
+def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0,
+               voice_id: str = "") -> None:
+    """WAV PCM 16 bits mono 24 kHz, au bon volume ; ralentit sans changer la hauteur."""
     wav_out.parent.mkdir(parents=True, exist_ok=True)
-    filters = ["highpass=f=60"]
+    filters = ["highpass=f=70"]
+    if voice_id in VOICE_EQ:
+        filters.append(VOICE_EQ[voice_id])
     if abs(tempo - 1.0) > 0.005:
         filters.append(f"atempo={tempo:.3f}")
-    filters.append("alimiter=limit=0.95:level=disabled")
+    # Resserre les écarts entre syllabes fortes et faibles : la voix s'entend mieux.
+    filters.append("acompressor=threshold=-20dB:ratio=2.5:attack=5:release=150")
+    filters.append(loudness_filter(ffmpeg_bin, raw_wav, filters))
     # Écrit à côté puis renommé : une coupure de Colab ne laisse jamais un chapitre
     # tronqué, qui serait ensuite pris pour terminé.
     partial = wav_out.with_name(f"{wav_out.stem}.part.wav")
@@ -365,22 +604,20 @@ def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0
     os.replace(partial, wav_out)
 
 
-# Nettoyage des échantillons avant le clonage : XTTS reproduit le souffle, les
-# bruits de fond et la saturation de la référence (grésillements à l'arrivée).
+# Préparation des échantillons. Ils sont propres : un débruitage étouffait la voix.
+# Seuls les grondements sont coupés et les longs silences raccourcis.
 REFERENCE_FILTERS = ",".join([
-    "highpass=f=70",            # grondements, souffle de micro
-    "lowpass=f=10000",
-    "afftdn=nr=12:nf=-30",      # réduction de bruit de fond
-    "dynaudnorm=f=200:g=11",    # volume régulier
-    "alimiter=limit=0.8:level=disabled",  # plus de pics saturés
+    "highpass=f=70",
+    "silenceremove=stop_periods=-1:stop_duration=0.6:stop_threshold=-50dB:stop_silence=0.3",
+    "alimiter=limit=0.9:level=disabled",
 ])
 
 
 def prepare_speaker_wavs(work_dir: Path, ffmpeg_bin: str) -> dict:
-    """Échantillons nettoyés, en WAV mono 22,05 kHz (référence de XTTS)."""
+    """Échantillons préparés, en WAV mono 22,05 kHz (référence de XTTS)."""
     out = {}
     for vid, src in VOICE_FILES.items():
-        dst = work_dir / "_voices" / f"{vid}_clean.wav"
+        dst = work_dir / "_voices" / f"{vid}_ref.wav"
         if not dst.exists():
             dst.parent.mkdir(parents=True, exist_ok=True)
             run_ffmpeg(ffmpeg_bin, ["-i", str(src), "-af", REFERENCE_FILTERS,
@@ -446,6 +683,8 @@ def main() -> int:
     parser = argparse.ArgumentParser(description="Clonage vocal hors-ligne pour la Bible EECC TV")
     parser.add_argument("--output", default=str(ROOT / "build" / "bible_audio"), help="Dossier de sortie audio")
     parser.add_argument("--books", nargs="*", help="Limiter à certains livres (ex: Genesis John)")
+    parser.add_argument("--voices", nargs="*", choices=sorted(VOICE_FILES),
+                        help="Limiter à certaines voix (ex: flora ruth)")
     parser.add_argument("--dry-run", action="store_true", help="Vérifie uniquement la répartition et les fichiers")
     parser.add_argument("--upload", action="store_true", help="Envoie chaque chapitre dans le bucket bible-audio")
     parser.add_argument("--upload-only", action="store_true", help="N'envoie que les .wav déjà générés")
@@ -454,8 +693,10 @@ def main() -> int:
     parser.add_argument("--speed", default="auto",
                         help="Vitesse de lecture : 'auto' (calée sur le débit de chaque échantillon) "
                              "ou un nombre, ex. 0.85")
-    parser.add_argument("--temperature", type=float, default=0.75,
-                        help="Expressivité de la voix (0.75 par défaut ; plus bas = plus monotone)")
+    parser.add_argument("--temperature", type=float, default=0.65,
+                        help="Expressivité de la voix (0.65 par défaut ; plus haut = plus d'écarts)")
+    parser.add_argument("--sample", nargs=2, metavar=("LIVRE", "CHAPITRE"),
+                        help="Extraits de comparaison : ce chapitre lu par les quatre voix")
     args = parser.parse_args()
 
     with open(LSG_PATH, "r", encoding="utf-8") as f:
@@ -480,7 +721,7 @@ def main() -> int:
     uploader = Uploader() if (args.upload or args.upload_only) else None
     ffmpeg_bin = str(FFMPEG_PATH if FFMPEG_PATH.exists() else "ffmpeg")
 
-    tts = speakers = None
+    tts = speakers = engine = None
     if not args.upload_only:
         try:
             from TTS.api import TTS
@@ -494,7 +735,37 @@ def main() -> int:
             print("[ATTENTION] Pas de carte graphique CUDA : la génération sera très lente.")
         tts = TTS("tts_models/multilingual/multi-dataset/xtts_v2").to(device)
         speakers = prepare_speaker_wavs(out_root, ffmpeg_bin)
-        engine = VoiceEngine(tts, speakers, out_root, args.speed, args.temperature)
+        engine = VoiceEngine(tts, speakers, out_root, args.speed, args.temperature, ffmpeg_bin)
+
+    def render(voice_id: str, title: str, body: str, wav_out: Path) -> None:
+        wav_tmp = out_root / "_tmp" / f"{wav_out.stem}_{voice_id}.raw.wav"
+        wav_tmp.parent.mkdir(parents=True, exist_ok=True)
+        tempo = engine.synthesize_chapter(voice_id, title, body, wav_tmp)
+        encode_wav(wav_tmp, wav_out, ffmpeg_bin, tempo, voice_id)
+        wav_tmp.unlink(missing_ok=True)
+
+    def report() -> None:
+        if not engine:
+            return
+        print(f"[contrôle] {engine.retries} phrase(s) refaite(s), "
+              f"{len(engine.doubtful)} encore imparfaite(s).")
+        if engine.doubtful:
+            with open(out_root / "_a_reecouter.txt", "a", encoding="utf-8") as log:
+                for voice_id, text, score in engine.doubtful:
+                    log.write(f"{voice_id}\t{score}\t{text}\n")
+                    print(f"  à réécouter ({VOICE_NAMES[voice_id]}, {score}) : {text[:70]}")
+
+    if args.sample:
+        book_key, chapter = args.sample
+        french = next(e["french_name"] for e in voice_map["books"] if e["book_key"] == book_key)
+        title, body = chapter_title_and_body(french, chapter, books_obj[book_key][chapter])
+        for voice_id, name in VOICE_NAMES.items():
+            if args.voices and voice_id not in args.voices:
+                continue
+            print(f"[{name}] extrait {book_key} {chapter}")
+            render(voice_id, title, body, out_root / "echantillons" / f"{name}.wav")
+        report()
+        return 0
 
     done = uploaded = 0
     for entry in voice_map["books"]:
@@ -502,6 +773,8 @@ def main() -> int:
         if args.books and book_key not in args.books:
             continue
         voice_id = entry["voice_id"]
+        if args.voices and voice_id not in args.voices:
+            continue
         chapters = books_obj.get(book_key, {})
 
         for ch_num, verses in sorted(chapters.items(), key=lambda kv: int(kv[0])):
@@ -513,14 +786,9 @@ def main() -> int:
             if not wav_out.exists():
                 if args.upload_only:
                     continue
-                wav_tmp = out_root / "_tmp" / f"{voice_id}_{book_key}_{ch_num}.raw.wav"
-                wav_tmp.parent.mkdir(parents=True, exist_ok=True)
                 title, body = chapter_title_and_body(entry["french_name"], ch_num, verses)
                 print(f"[{entry['voice_name']}] {book_key} {ch_num} -> {wav_out.name}")
-                tempo = engine.synthesize_chapter(voice_id, title, body, wav_tmp)
-                encode_wav(wav_tmp, wav_out, ffmpeg_bin, tempo)
-                if wav_tmp.exists():
-                    wav_tmp.unlink()
+                render(voice_id, title, body, wav_out)
                 done += 1
 
             if uploader and not uploader.exists(voice_id, book_key, ch_num):
@@ -528,6 +796,7 @@ def main() -> int:
                 uploaded += 1
                 print(f"  envoyé : {voice_id}/{book_key}/{ch_num}.wav")
 
+    report()
     print(f"Terminé : {done} chapitre(s) générés, {uploaded} envoyé(s).")
     return 0
 

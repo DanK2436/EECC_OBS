@@ -23,6 +23,7 @@ public static class ProgramGraphicStamp
 
     private static readonly CultureInfo French = CultureInfo.GetCultureInfo("fr-FR");
     private static readonly object Gate = new();
+    private static readonly object DrawGate = new();
     private static readonly OverlayLifecycle Life = new();
     private static readonly Dictionary<string, Image> ImageCache = new(StringComparer.OrdinalIgnoreCase);
     private static readonly ImageCodecInfo JpegCodec = ImageCodecInfo.GetImageEncoders().First(e => e.MimeType == "image/jpeg");
@@ -63,27 +64,79 @@ public static class ProgramGraphicStamp
             referenceHeight = _referenceHeight;
         }
 
-        // Aucun habillage à l'antenne : l'image de la caméra part telle quelle,
+        // Ni habillage ni filtre : l'image de la caméra part telle quelle,
         // sans redimensionnement ni recompression (meilleure qualité, aucun coût).
-        if (entries.Count == 0)
+        var filter = ProgramFilterState.Kernel;
+        if (entries.Count == 0 && filter == null)
             return jpeg;
 
         using var input = new MemoryStream(jpeg);
-        using var image = Image.FromStream(input);
-        using var bitmap = new Bitmap(OutputWidth, OutputHeight);
-        using (var canvas = Graphics.FromImage(bitmap))
+        // Sans validation préalable : l'image n'est décodée qu'une fois.
+        using var image = (Bitmap)Image.FromStream(input, useEmbeddedColorManagement: false, validateImageData: false);
+        // Le filtre ne touche que l'image de la caméra (textes et images gardent leurs couleurs),
+        // directement sur l'image décodée : la copier coûtait plus cher que le filtre lui-même.
+        if (filter != null)
+            Filter(image, filter);
+        // Filtre seul : la définition de la caméra est conservée.
+        if (entries.Count == 0)
+            return Encode(image);
+
+        // Caméra déjà en 1080p : on dessine directement sur l'image décodée, sans la recopier.
+        if (image.Width == OutputWidth && image.Height == OutputHeight && image.PixelFormat == PixelFormat.Format24bppRgb)
         {
+            DrawOverlays(image, entries, referenceHeight, now);
+            return Encode(image);
+        }
+
+        using var frame = FillOutput(image);
+        DrawOverlays(frame, entries, referenceHeight, now);
+        return Encode(frame);
+    }
+
+    /// <summary>
+    /// Remplit tout le cadre 1080p (recadrage centré) : pas de bandes noires sur les côtés,
+    /// comme dans le relais EECC TV et l'enregistrement.
+    /// </summary>
+    private static Bitmap FillOutput(Bitmap image)
+    {
+        var fit = Math.Max(OutputWidth / (double)image.Width, OutputHeight / (double)image.Height);
+        var cropWidth = OutputWidth / fit;
+        var cropHeight = OutputHeight / fit;
+        var frame = new Bitmap(OutputWidth, OutputHeight, PixelFormat.Format24bppRgb);
+        var from = image.LockBits(new Rectangle(0, 0, image.Width, image.Height), ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
+        try
+        {
+            var to = frame.LockBits(new Rectangle(0, 0, OutputWidth, OutputHeight), ImageLockMode.WriteOnly, PixelFormat.Format24bppRgb);
+            try
+            {
+                FrameScaler.Resize(from.Scan0, image.Width, image.Height, from.Stride,
+                    to.Scan0, OutputWidth, OutputHeight, to.Stride,
+                    (image.Width - cropWidth) / 2, (image.Height - cropHeight) / 2, cropWidth, cropHeight);
+            }
+            finally
+            {
+                frame.UnlockBits(to);
+            }
+        }
+        finally
+        {
+            image.UnlockBits(from);
+        }
+        return frame;
+    }
+
+    private static void DrawOverlays(Bitmap target, List<OverlayLifecycle.Entry> entries, float referenceHeight, long now)
+    {
+        // Deux images sont préparées en parallèle, mais les objets GDI+ partagés (images en
+        // cache, formats de texte) ne supportent pas deux dessins simultanés.
+        lock (DrawGate)
+        {
+            using var canvas = Graphics.FromImage(target);
+            canvas.PageUnit = GraphicsUnit.Pixel;
             canvas.SmoothingMode = SmoothingMode.AntiAlias;
             canvas.InterpolationMode = InterpolationMode.HighQualityBicubic;
             canvas.PixelOffsetMode = PixelOffsetMode.HighQuality;
             canvas.TextRenderingHint = System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
-            canvas.Clear(Color.FromArgb(10, 12, 14));
-            // Remplit tout le cadre (recadrage centré) : pas de bandes noires sur les côtés,
-            // comme dans le relais EECC TV et l'enregistrement.
-            var fit = Math.Max(OutputWidth / (float)image.Width, OutputHeight / (float)image.Height);
-            var drawnWidth = image.Width * fit;
-            var drawnHeight = image.Height * fit;
-            canvas.DrawImage(image, (OutputWidth - drawnWidth) / 2f, (OutputHeight - drawnHeight) / 2f, drawnWidth, drawnHeight);
 
             var scale = OutputHeight / referenceHeight;
             var previewWidth = OutputWidth / scale;
@@ -108,7 +161,25 @@ public static class ProgramGraphicStamp
                 }
             }
         }
+    }
 
+    private static void Filter(Bitmap bitmap, ProgramFilterKernel filter)
+    {
+        var alpha = Image.IsAlphaPixelFormat(bitmap.PixelFormat);
+        var data = bitmap.LockBits(new Rectangle(0, 0, bitmap.Width, bitmap.Height),
+            ImageLockMode.ReadWrite, alpha ? PixelFormat.Format32bppArgb : PixelFormat.Format24bppRgb);
+        try
+        {
+            filter.Apply(data.Scan0, data.Width, data.Height, data.Stride, alpha ? 4 : 3);
+        }
+        finally
+        {
+            bitmap.UnlockBits(data);
+        }
+    }
+
+    private static byte[] Encode(Bitmap bitmap)
+    {
         using var output = new MemoryStream();
         using var parameters = new EncoderParameters(1);
         parameters.Param[0] = new EncoderParameter(Encoder.Quality, 92L);

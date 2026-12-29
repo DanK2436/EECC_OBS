@@ -271,6 +271,8 @@ namespace EeccStudio
                 CanvasPreviewGraphics.SizeChanged += (_, _) => PaintPreviewOverlays();
                 CanvasProgramGraphics.SizeChanged += (_, _) => PaintProgramOverlays();
                 _cameraServer.DecorateOnAirFrame = ProgramGraphicStamp.Apply;
+                ProgramFilterState.Changed += OnProgramFilterChanged;
+                ProgramFilterState.Load();
                 ApplyOverlaysFromScene();
             }
             catch (Exception ex)
@@ -1339,6 +1341,40 @@ namespace EeccStudio
 
         private void MenuGraphics_Click(object sender, RoutedEventArgs e) => OpenGraphics(null);
 
+        private FilterPickerWindow? _filterPicker;
+
+        /// <summary>Fenêtre non bloquante : la régie reste utilisable pendant le choix du filtre.</summary>
+        private void MenuProgramFilter_Click(object sender, RoutedEventArgs e)
+        {
+            if (_filterPicker != null)
+            {
+                _filterPicker.WindowState = WindowState.Normal;
+                _filterPicker.Activate();
+                return;
+            }
+            _filterPicker = new FilterPickerWindow(CurrentProgramPicture) { Owner = this };
+            _filterPicker.Closed += (_, _) => _filterPicker = null;
+            _filterPicker.Show();
+        }
+
+        /// <summary>Image à l'antenne sans filtre ni habillage, pour les vignettes.</summary>
+        private BitmapSource? CurrentProgramPicture()
+        {
+            var jpeg = _cameraServer.ActiveProgramFrameBytes ?? _cameraServer.LatestCameraFrameBytes;
+            return jpeg != null && TryDecodeJpeg(jpeg, out var picture) ? picture : null;
+        }
+
+        private void OnProgramFilterChanged()
+        {
+            BtnProgramFilter.Content = ProgramFilterState.Label;
+            BtnProgramFilter.Foreground = ProgramFilterState.Current == null
+                ? (Brush)FindResource("ObsTextSecondary")
+                : new SolidColorBrush(Color.FromRgb(0x38, 0xBD, 0xF8));
+            // Image fixe à l'antenne : on la redessine tout de suite.
+            if (CurrentProgramPicture() is { } picture && ImgProgramVideo.Source != null)
+                ShowJpeg(ImgProgramVideo, PanelProgramSlate, picture);
+        }
+
         private void ListSources_MouseDoubleClick(object sender, MouseButtonEventArgs e)
         {
             if (ListSources.SelectedItem is StudioSource source && GraphicPlacement.IsGraphic(source))
@@ -1652,9 +1688,11 @@ namespace EeccStudio
         private static bool IsDedicatedProgramSlot(string slot) =>
             slot is "HDMI-1" or "Screen-1" or "Media-1";
 
-        private static void ShowJpeg(System.Windows.Controls.Image target, System.Windows.Controls.Grid slate, BitmapSource bitmap)
+        private void ShowJpeg(System.Windows.Controls.Image target, System.Windows.Controls.Grid slate, BitmapSource bitmap)
         {
-            target.Source = bitmap;
+            target.Source = ReferenceEquals(target, ImgProgramVideo)
+                ? ProgramFilterState.Render(bitmap, ProgramFilterState.Kernel)
+                : bitmap;
             slate.Visibility = Visibility.Collapsed;
         }
 
@@ -1728,9 +1766,10 @@ namespace EeccStudio
 
                     if (_selectedProgramSlot == "HDMI-1")
                     {
-                        ImgProgramVideo.Source = bitmap;
+                        ImgProgramVideo.Source = ProgramFilterState.Render(bitmap, ProgramFilterState.Kernel);
                         PanelProgramSlate.Visibility = Visibility.Collapsed;
                         TxtProgramLiveFooter.Text = "Image reçue · HDMI In 1080p60";
+                        SendToProgramOutput(bitmap);
                     }
                 }
                 catch { }
@@ -1738,6 +1777,34 @@ namespace EeccStudio
         }
 
         private int _screenEncodeBusy;
+
+        /// <summary>
+        /// Envoie une image locale (HDMI/USB, écran, vidéo) au direct et à l'enregistrement.
+        /// Une seule compression à la fois : les images arrivées entre-temps sont sautées.
+        /// </summary>
+        private void SendToProgramOutput(BitmapSource bitmap)
+        {
+            if (System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 1) != 0)
+                return;
+            _ = Task.Run(() =>
+            {
+                try
+                {
+                    var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
+                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
+                    using var ms = new MemoryStream();
+                    encoder.Save(ms);
+                    var bytes = ms.ToArray();
+                    _cameraServer.ActiveProgramFrameBytes = bytes;
+                    _replayBuffer?.AppendFrame(bytes);
+                }
+                catch { }
+                finally
+                {
+                    System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 0);
+                }
+            });
+        }
 
         private void OnScreenCaptureFrameArrived(VideoFrameBuffer frame)
         {
@@ -1753,30 +1820,10 @@ namespace EeccStudio
                     }
                     if (_selectedProgramSlot == "Screen-1")
                     {
-                        ImgProgramVideo.Source = bitmap;
+                        ImgProgramVideo.Source = ProgramFilterState.Render(bitmap, ProgramFilterState.Kernel);
                         PanelProgramSlate.Visibility = Visibility.Collapsed;
                         TxtProgramLiveFooter.Text = $"Flux continu · Capture Écran {frame.Width}x{frame.Height}";
-                        if (System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 1) == 0)
-                        {
-                            _ = Task.Run(() =>
-                            {
-                                try
-                                {
-                                    var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
-                                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                                    using var ms = new MemoryStream();
-                                    encoder.Save(ms);
-                                    var bytes = ms.ToArray();
-                                    _cameraServer.ActiveProgramFrameBytes = bytes;
-                                    _replayBuffer?.AppendFrame(bytes);
-                                }
-                                catch { }
-                                finally
-                                {
-                                    System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 0);
-                                }
-                            });
-                        }
+                        SendToProgramOutput(bitmap);
                     }
                 }
                 catch { }
@@ -1797,30 +1844,10 @@ namespace EeccStudio
                     }
                     if (_selectedProgramSlot == "Media-1")
                     {
-                        ImgProgramVideo.Source = bitmap;
+                        ImgProgramVideo.Source = ProgramFilterState.Render(bitmap, ProgramFilterState.Kernel);
                         PanelProgramSlate.Visibility = Visibility.Collapsed;
                         TxtProgramLiveFooter.Text = "Flux continu · Vidéo Média";
-                        if (System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 1) == 0)
-                        {
-                            _ = Task.Run(() =>
-                            {
-                                try
-                                {
-                                    var encoder = new JpegBitmapEncoder { QualityLevel = 88 };
-                                    encoder.Frames.Add(BitmapFrame.Create(bitmap));
-                                    using var ms = new MemoryStream();
-                                    encoder.Save(ms);
-                                    var bytes = ms.ToArray();
-                                    _cameraServer.ActiveProgramFrameBytes = bytes;
-                                    _replayBuffer?.AppendFrame(bytes);
-                                }
-                                catch { }
-                                finally
-                                {
-                                    System.Threading.Interlocked.Exchange(ref _screenEncodeBusy, 0);
-                                }
-                            });
-                        }
+                        SendToProgramOutput(bitmap);
                     }
                 }
                 catch { }
@@ -2030,7 +2057,9 @@ namespace EeccStudio
         {
             if (!IsLoaded)
                 return;
-            ImgProgramMix.Source = ImgPreviewVideo.Source;
+            ImgProgramMix.Source = ImgPreviewVideo.Source is BitmapSource next
+                ? ProgramFilterState.Render(next, ProgramFilterState.Kernel)
+                : ImgPreviewVideo.Source;
             ImgProgramMix.Opacity = e.NewValue / 100.0;
             ImgProgramVideo.Opacity = 1.0 - e.NewValue / 100.0;
             _tBarDragging = e.NewValue > 0;

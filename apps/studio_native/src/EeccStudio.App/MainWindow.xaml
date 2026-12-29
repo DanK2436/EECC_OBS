@@ -175,6 +175,7 @@
                         <MenuItem Header="Enregistrer les 30 dernières secondes (ralenti)…" Click="MenuReplayBuffer_Click"/>
                         <MenuItem Header="Stream Deck et Companion…" Click="MenuObsWebSocket_Click"/>
                         <MenuItem Header="Habillage à l'écran (textes et images)..." Click="MenuGraphics_Click"/>
+                        <MenuItem Header="Filtre de la sortie programme..." Click="MenuProgramFilter_Click"/>
                         <Separator Background="{StaticResource ObsDockBorder}"/>
 
                         <!-- SPÉCIFICATIONS OFFICIELLES EECC CAMÉRA -->
@@ -360,7 +361,13 @@
                                 </Border>
                                 <TextBlock Text="Programme" FontFamily="Bahnschrift SemiCondensed, Bahnschrift, Segoe UI" FontSize="14" FontWeight="SemiBold" Foreground="#E03232" VerticalAlignment="Center"/>
                             </StackPanel>
-                            <TextBlock x:Name="TxtProgramSceneName" Text="[ Culte ]" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" HorizontalAlignment="Right" VerticalAlignment="Center"/>
+                            <StackPanel Orientation="Horizontal" HorizontalAlignment="Right" VerticalAlignment="Center">
+                                <Button x:Name="BtnProgramFilter" Content="Filtre : aucun" Click="MenuProgramFilter_Click"
+                                        Background="Transparent" BorderBrush="{StaticResource ObsDockBorder}" BorderThickness="1"
+                                        Foreground="{StaticResource ObsTextSecondary}" FontSize="11" Padding="8,1" Margin="0,0,10,0" Cursor="Hand"
+                                        ToolTip="Filtre appliqué à l'image envoyée au direct et à l'enregistrement"/>
+                                <TextBlock x:Name="TxtProgramSceneName" Text="[ Culte ]" FontSize="11" Foreground="{StaticResource ObsTextSecondary}" VerticalAlignment="Center"/>
+                            </StackPanel>
                         </DockPanel>
                     </Border>
 

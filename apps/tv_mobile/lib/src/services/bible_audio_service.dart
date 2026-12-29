@@ -35,9 +35,9 @@ enum BibleAudioSource {
 class BibleAudioService extends ChangeNotifier {
   static const String bibleAudioBucket = 'bible-audio';
 
-  /// Format des chapitres lus par les voix EECC (WAV PCM 16 bits mono 24 kHz),
+  /// Format des chapitres lus par les voix EECC (M4A, AAC mono 24 kHz),
   /// tel que produit par scripts/clone_bible_voices.py.
-  static const String chapterExtension = 'wav';
+  static const String chapterExtension = 'm4a';
   static final BibleAudioService _instance = BibleAudioService._internal();
   factory BibleAudioService() => _instance;
   BibleAudioService._internal() {

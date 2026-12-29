@@ -9,18 +9,22 @@ Générateur hors-ligne d'audio biblique (LSG) à partir des 4 voix EECC :
 Total = 66 livres répartis de façon mélangée (aucun livre consécutif avec la même voix),
 selon apps/tv_mobile/assets/bible/bible_voice_map.json.
 
-Chaque chapitre est lu avec la voix clonée (Coqui XTTS-v2) et enregistré en WAV
-(PCM 16 bits, mono, 24 kHz) :
-    <sortie>/<voice_id>/<book_key>/<chapitre>.wav
+Chaque chapitre est lu avec la voix clonée (Coqui XTTS-v2) et enregistré en M4A
+(AAC 64 kbit/s, mono, 24 kHz) :
+    <sortie>/<voice_id>/<book_key>/<chapitre>.m4a
 Seul le texte des versets est lu, précédé de « <livre>, chapitre <n>. »
 (« Premier livre de Samuel », « Psaume 23 »…) : ni les numéros de versets ni les
 références entre parenthèses ne sont prononcés.
-Taille : environ 48 Ko par seconde, soit 12 à 13 Go pour la Bible entière
-(le plus long chapitre, Psaume 119, fait environ 45 Mo).
+Taille : environ 8 Ko par seconde, soit 2 à 2,5 Go pour la Bible entière.
 Avec --upload, chaque chapitre est envoyé dans le bucket Supabase « bible-audio »,
 où EECC TV le télécharge puis le garde sur le téléphone pour l'écoute hors-ligne.
 
-Prérequis (sur le PC qui génère, ou dans scripts/bible_voices_colab.ipynb) :
+Longue génération : --max-hours arrête proprement avant la fin d'une séance, les
+chapitres déjà faits sont sautés à la reprise, et --shard 1/2 et --shard 2/2 se
+partagent le travail entre deux cartes graphiques (après un --prepare-only).
+
+Prérequis (sur le PC qui génère, ou dans scripts/bible_voices_kaggle.ipynb et
+scripts/bible_voices_colab.ipynb) :
   - Python 3.11 ou plus récent avec coqui-tts (suite maintenue de Coqui TTS) :
       py -3.11 -m venv .venv-tts
       .venv-tts\\Scripts\\activate
@@ -38,7 +42,8 @@ Exemples :
   python scripts/clone_bible_voices.py --sample Psalms 121     # même chapitre par les 4 voix
   python scripts/clone_bible_voices.py --books Genesis John --upload
   python scripts/clone_bible_voices.py --upload            # Bible entière, reprend où il s'est arrêté
-  python scripts/clone_bible_voices.py --upload-only       # renvoie les .wav déjà générés
+  python scripts/clone_bible_voices.py --upload-only       # renvoie les .m4a déjà générés
+  python scripts/clone_bible_voices.py --max-hours 11      # s'arrête avant la 11e heure
 L'envoi lit SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY dans l'environnement ou le fichier .env.
 """
 
@@ -49,6 +54,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 import unicodedata
 import urllib.error
 import urllib.parse
@@ -61,6 +67,10 @@ LSG_PATH = ROOT / "apps" / "tv_mobile" / "assets" / "bible" / "LSG.json"
 VOICE_MAP_PATH = ROOT / "apps" / "tv_mobile" / "assets" / "bible" / "bible_voice_map.json"
 FFMPEG_PATH = ROOT / "apps" / "studio_native" / "third_party" / "ffmpeg" / "ffmpeg.exe"
 BUCKET = "bible-audio"
+# Format des chapitres, à garder identique à celui d'EECC TV (bible_audio_service.dart).
+CHAPTER_EXTENSION = "m4a"
+CHAPTER_MIME_TYPE = "audio/mp4"
+AAC_BITRATE = "64k"
 
 VOICE_NAMES = {
     "flora": "Soeur Flora",
@@ -524,7 +534,7 @@ class VoiceEngine:
     def synthesize_chapter(self, voice_id: str, title: str, body: str, out_path: Path) -> float:
         """Lit l'annonce puis le texte, morceau par morceau, et assemble le chapitre.
 
-        Renvoie le tempo à appliquer ensuite avec ffmpeg (encode_wav).
+        Renvoie le tempo à appliquer ensuite avec ffmpeg (encode_chapter).
         Les pauses sont posées avant le ralentissement : on les divise par le
         tempo pour qu'elles aient la bonne durée une fois le chapitre ralenti.
         """
@@ -584,10 +594,10 @@ def loudness_filter(ffmpeg_bin: str, source: Path, before: list) -> str:
             f":measured_thresh={measured['input_thresh']}:offset={measured['target_offset']}")
 
 
-def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0,
-               voice_id: str = "") -> None:
-    """WAV PCM 16 bits mono 24 kHz, au bon volume ; ralentit sans changer la hauteur."""
-    wav_out.parent.mkdir(parents=True, exist_ok=True)
+def encode_chapter(raw_wav: Path, out_path: Path, ffmpeg_bin: str, tempo: float = 1.0,
+                   voice_id: str = "") -> None:
+    """M4A (AAC) mono 24 kHz, au bon volume ; ralentit sans changer la hauteur."""
+    out_path.parent.mkdir(parents=True, exist_ok=True)
     filters = ["highpass=f=70"]
     if voice_id in VOICE_EQ:
         filters.append(VOICE_EQ[voice_id])
@@ -598,10 +608,11 @@ def encode_wav(raw_wav: Path, wav_out: Path, ffmpeg_bin: str, tempo: float = 1.0
     filters.append(loudness_filter(ffmpeg_bin, raw_wav, filters))
     # Écrit à côté puis renommé : une coupure de Colab ne laisse jamais un chapitre
     # tronqué, qui serait ensuite pris pour terminé.
-    partial = wav_out.with_name(f"{wav_out.stem}.part.wav")
-    run_ffmpeg(ffmpeg_bin, ["-i", str(raw_wav), "-af", ",".join(filters), "-c:a", "pcm_s16le",
-                            "-ac", "1", "-ar", "24000", str(partial)])
-    os.replace(partial, wav_out)
+    partial = out_path.with_name(f"{out_path.stem}.part.{CHAPTER_EXTENSION}")
+    run_ffmpeg(ffmpeg_bin, ["-i", str(raw_wav), "-af", ",".join(filters), "-c:a", "aac",
+                            "-b:a", AAC_BITRATE, "-ac", "1", "-ar", "24000",
+                            "-movflags", "+faststart", str(partial)])
+    os.replace(partial, out_path)
 
 
 # Préparation des échantillons. Ils sont propres : un débruitage étouffait la voix.
@@ -647,7 +658,8 @@ class Uploader:
             raise SystemExit("[ERREUR] SUPABASE_URL et SUPABASE_SERVICE_ROLE_KEY sont requis pour --upload.")
 
     def _object_path(self, voice_id: str, book_key: str, chapter: str) -> str:
-        return "/".join(urllib.parse.quote(p) for p in (voice_id, book_key, f"{chapter}.wav"))
+        name = f"{chapter}.{CHAPTER_EXTENSION}"
+        return "/".join(urllib.parse.quote(p) for p in (voice_id, book_key, name))
 
     def exists(self, voice_id: str, book_key: str, chapter: str) -> bool:
         req = urllib.request.Request(
@@ -667,7 +679,7 @@ class Uploader:
             headers={
                 "Authorization": f"Bearer {self.key}",
                 "apikey": self.key,
-                "Content-Type": "audio/wav",
+                "Content-Type": CHAPTER_MIME_TYPE,
                 "x-upsert": "true",
                 "cache-control": "31536000",
             })
@@ -675,8 +687,16 @@ class Uploader:
             with urllib.request.urlopen(req, timeout=600):
                 pass
         except urllib.error.HTTPError as e:
-            raise SystemExit(f"[ERREUR] Envoi {voice_id}/{book_key}/{chapter}.wav : "
+            raise SystemExit(f"[ERREUR] Envoi {voice_id}/{book_key}/{chapter}.{CHAPTER_EXTENSION} : "
                              f"{e.code} {e.read().decode('utf-8', 'replace')}")
+
+
+def parse_shard(value: str) -> tuple:
+    """« 2/2 » -> (1, 2) : la part de cette carte graphique et le nombre de parts."""
+    match = re.fullmatch(r"(\d+)/(\d+)", value)
+    if not match or not 1 <= int(match[1]) <= int(match[2]):
+        raise argparse.ArgumentTypeError("attendu : I/N avec 1 <= I <= N, ex. 1/2")
+    return int(match[1]) - 1, int(match[2])
 
 
 def main() -> int:
@@ -687,7 +707,13 @@ def main() -> int:
                         help="Limiter à certaines voix (ex: flora ruth)")
     parser.add_argument("--dry-run", action="store_true", help="Vérifie uniquement la répartition et les fichiers")
     parser.add_argument("--upload", action="store_true", help="Envoie chaque chapitre dans le bucket bible-audio")
-    parser.add_argument("--upload-only", action="store_true", help="N'envoie que les .wav déjà générés")
+    parser.add_argument("--upload-only", action="store_true", help="N'envoie que les .m4a déjà générés")
+    parser.add_argument("--max-hours", type=float,
+                        help="Ne commence plus de chapitre qui ferait dépasser cette durée")
+    parser.add_argument("--shard", type=parse_shard, default=(0, 1), metavar="I/N",
+                        help="Ne fait qu'une part des chapitres (une par carte graphique), ex. 1/2")
+    parser.add_argument("--prepare-only", action="store_true",
+                        help="Télécharge les modèles, prépare les voix et mesure leur rythme, puis s'arrête")
     parser.add_argument("--overwrite", action="store_true",
                         help="Régénère les chapitres déjà présents (ex. après un réglage de la voix)")
     parser.add_argument("--speed", default="auto",
@@ -737,23 +763,37 @@ def main() -> int:
         speakers = prepare_speaker_wavs(out_root, ffmpeg_bin)
         engine = VoiceEngine(tts, speakers, out_root, args.speed, args.temperature, ffmpeg_bin)
 
-    def render(voice_id: str, title: str, body: str, wav_out: Path) -> None:
-        wav_tmp = out_root / "_tmp" / f"{wav_out.stem}_{voice_id}.raw.wav"
+    if args.prepare_only:
+        if not engine:
+            parser.error("--prepare-only ne va pas avec --upload-only")
+        engine._listener()
+        for voice_id in speakers:
+            engine.pace_for(voice_id)
+        print("Préparation terminée.")
+        return 0
+
+    logged = 0
+
+    def render(voice_id: str, title: str, body: str, out_path: Path) -> None:
+        nonlocal logged
+        wav_tmp = out_root / "_tmp" / f"{out_path.stem}_{voice_id}_{args.shard[0]}.raw.wav"
         wav_tmp.parent.mkdir(parents=True, exist_ok=True)
         tempo = engine.synthesize_chapter(voice_id, title, body, wav_tmp)
-        encode_wav(wav_tmp, wav_out, ffmpeg_bin, tempo, voice_id)
+        encode_chapter(wav_tmp, out_path, ffmpeg_bin, tempo, voice_id)
         wav_tmp.unlink(missing_ok=True)
+        # Noté chapitre par chapitre : une coupure de Colab ne fait pas perdre la liste.
+        with open(out_root / "_a_reecouter.txt", "a", encoding="utf-8") as log:
+            for voice, text, score in engine.doubtful[logged:]:
+                log.write(f"{voice}\t{score}\t{out_path.parent.name} {out_path.stem}\t{text}\n")
+        logged = len(engine.doubtful)
 
     def report() -> None:
         if not engine:
             return
         print(f"[contrôle] {engine.retries} phrase(s) refaite(s), "
               f"{len(engine.doubtful)} encore imparfaite(s).")
-        if engine.doubtful:
-            with open(out_root / "_a_reecouter.txt", "a", encoding="utf-8") as log:
-                for voice_id, text, score in engine.doubtful:
-                    log.write(f"{voice_id}\t{score}\t{text}\n")
-                    print(f"  à réécouter ({VOICE_NAMES[voice_id]}, {score}) : {text[:70]}")
+        for voice_id, text, score in engine.doubtful:
+            print(f"  à réécouter ({VOICE_NAMES[voice_id]}, {score}) : {text[:70]}")
 
     if args.sample:
         book_key, chapter = args.sample
@@ -763,11 +803,16 @@ def main() -> int:
             if args.voices and voice_id not in args.voices:
                 continue
             print(f"[{name}] extrait {book_key} {chapter}")
-            render(voice_id, title, body, out_root / "echantillons" / f"{name}.wav")
+            render(voice_id, title, body, out_root / "echantillons" / f"{name}.{CHAPTER_EXTENSION}")
         report()
         return 0
 
-    done = uploaded = 0
+    shard_index, shard_count = args.shard
+    started = time.monotonic()
+    spent_seconds = spent_chars = 0
+    done = uploaded = failed = failed_in_a_row = remaining = 0
+    position = -1
+    out_of_time = False
     for entry in voice_map["books"]:
         book_key = entry["book_key"]
         if args.books and book_key not in args.books:
@@ -778,27 +823,56 @@ def main() -> int:
         chapters = books_obj.get(book_key, {})
 
         for ch_num, verses in sorted(chapters.items(), key=lambda kv: int(kv[0])):
-            wav_out = out_root / voice_id / book_key / f"{ch_num}.wav"
+            position += 1
+            if position % shard_count != shard_index:
+                continue
+            out_path = out_root / voice_id / book_key / f"{ch_num}.{CHAPTER_EXTENSION}"
 
-            if args.overwrite and not args.upload_only and wav_out.exists():
-                wav_out.unlink()
+            if args.overwrite and not args.upload_only and out_path.exists():
+                out_path.unlink()
 
-            if not wav_out.exists():
+            if not out_path.exists():
                 if args.upload_only:
                     continue
                 title, body = chapter_title_and_body(entry["french_name"], ch_num, verses)
-                print(f"[{entry['voice_name']}] {book_key} {ch_num} -> {wav_out.name}")
-                render(voice_id, title, body, wav_out)
+                if args.max_hours and not out_of_time:
+                    # Durée prévue d'après les chapitres déjà faits, avec une marge.
+                    expected = len(body) * spent_seconds / spent_chars * 1.3 if spent_chars else 0
+                    out_of_time = time.monotonic() - started + expected >= args.max_hours * 3600
+                if out_of_time:
+                    remaining += 1
+                    continue
+                print(f"[{entry['voice_name']}] {book_key} {ch_num} -> {out_path.name}")
+                before = time.monotonic()
+                try:
+                    render(voice_id, title, body, out_path)
+                except Exception as error:  # un chapitre raté n'arrête pas des heures de travail
+                    failed += 1
+                    failed_in_a_row += 1
+                    print(f"[ERREUR] {book_key} {ch_num} : {error}", file=sys.stderr)
+                    if failed_in_a_row >= 3:
+                        raise
+                    logged = len(engine.doubtful)  # ne pas les attribuer au chapitre suivant
+                    continue
+                failed_in_a_row = 0
+                took = time.monotonic() - before
+                spent_seconds += took
+                spent_chars += len(body)
                 done += 1
+                print(f"  fait en {took / 60:.1f} min")
 
             if uploader and not uploader.exists(voice_id, book_key, ch_num):
-                uploader.upload(wav_out, voice_id, book_key, ch_num)
+                uploader.upload(out_path, voice_id, book_key, ch_num)
                 uploaded += 1
-                print(f"  envoyé : {voice_id}/{book_key}/{ch_num}.wav")
+                print(f"  envoyé : {voice_id}/{book_key}/{out_path.name}")
 
     report()
-    print(f"Terminé : {done} chapitre(s) générés, {uploaded} envoyé(s).")
-    return 0
+    if spent_seconds:
+        print(f"Vitesse : {spent_chars / spent_seconds * 60:.0f} caractères par minute.")
+    if out_of_time:
+        print(f"Limite de temps atteinte : {remaining} chapitre(s) restent à faire.")
+    print(f"Terminé : {done} chapitre(s) générés, {uploaded} envoyé(s), {failed} en erreur.")
+    return 1 if failed else 0
 
 
 if __name__ == "__main__":

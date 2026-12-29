@@ -35,7 +35,7 @@ for rel in FILES:
             shutil.copyfileobj(res, f)
     print(f"ok  {rel} ({os.path.getsize(dst) // 1024} Ko)")
 
-# Le script le plus récent (format WAV) vient du PC, déposé dans /content.
+# Le script le plus récent (format M4A) vient du PC, déposé dans /content.
 shutil.copy("/content/clone_bible_voices.py", os.path.join(WORK, "scripts", "clone_bible_voices.py"))
 
 # Échantillons en WAV mono 22,05 kHz, comme sur le PC.
